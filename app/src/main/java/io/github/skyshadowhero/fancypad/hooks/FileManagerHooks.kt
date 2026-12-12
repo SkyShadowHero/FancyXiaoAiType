@@ -132,6 +132,9 @@ class FileManagerHooks(private val module: XposedInterface) {
     /** 图标位移目标（px）；实际位移 = 目标 × 当前进度。 */
     private val iconShifts = WeakHashMap<ViewGroup, MutableMap<View, FloatArray>>()
 
+    /** 悬停开始时挑中的图标视图（每个 item 只认一次，结束后按同一个视图复位）。 */
+    private val hoverIcons = WeakHashMap<ViewGroup, MutableMap<View, View>>()
+
     /** 指针在列表里的坐标。 */
     private val hoverPoint = WeakHashMap<ViewGroup, FloatArray>()
 
@@ -182,6 +185,8 @@ class FileManagerHooks(private val module: XposedInterface) {
 
     /** 最近一次悬停的屏幕坐标（诊断用：用于确认鼠标到底停在哪）。 */
     private var lastHoverAt = ""
+    private var lastHoverX = -1f
+    private var lastHoverY = -1f
 
     // ------------------------------------------------------------------ 安装
 
@@ -213,6 +218,7 @@ class FileManagerHooks(private val module: XposedInterface) {
      * 列表项自带 OnClickListener，DOWN 会被子 View 吃掉，`onTouchEvent` 在正常点击里根本不会被调用。
      */
     private fun installTouchHook(rvClass: Class<*>): Boolean = runCatching {
+        Diag.write("filemgr_icon", "hook_touch cls=${rvClass.name} loader=${rvClass.classLoader}")
         val intercept = rvClass.getMethod("onInterceptTouchEvent", MotionEvent::class.java)
         module.hook(intercept)
             .setId("filemgr_touch_intercept")
@@ -416,6 +422,12 @@ class FileManagerHooks(private val module: XposedInterface) {
 
     private fun handleTouch(rv: ViewGroup, ev: MotionEvent, intercepting: Boolean): Boolean {
         val action = ev.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            diagOnce("touch:${rv.javaClass.name}:${rv.id}:$intercepting") {
+                "touch rv=${rv.javaClass.simpleName} id=${rv.id} intercept=$intercepting " +
+                    "button=${ev.buttonState} meta=${ev.metaState} raw=${ev.rawX},${ev.rawY}"
+            }
+        }
         trackPressed(rv, ev)
 
         if (swallowed[rv] == true) {
@@ -451,6 +463,11 @@ class FileManagerHooks(private val module: XposedInterface) {
             // 右键优先级最高，并且**永远吞掉**这次事件：
             // 多选模式下如果漏给宿主，宿主会把右键当成普通点击 → 取消当前项的选择。
             statRight++
+            diagOnce("right:${rv.javaClass.name}:${child?.javaClass?.name}") {
+                "right rv=${rv.javaClass.simpleName} id=${rv.id} child=${child?.javaClass?.simpleName} " +
+                    "pos=${if (child != null) positionOf(rv, child) else -1} " +
+                    "parents=${parentChain(rv)} childParents=${child?.let { parentChain(it) }}"
+            }
             if (child != null) pendingMenu = PendingMenu(rv, child, ev.rawX, ev.rawY)
             swallowed[rv] = true
             flushStats()
@@ -463,6 +480,10 @@ class FileManagerHooks(private val module: XposedInterface) {
         val inSelection = adapter != null && isInSelectionMode(adapter)
         val pos = positionOf(rv, child)
 
+        diagOnce("select:${adapter?.javaClass?.name}:$inSelection") {
+            "select adapter=${adapter?.javaClass?.simpleName} inSelection=$inSelection pos=$pos " +
+                "rv=${rv.javaClass.simpleName} unflat=${unflattenOf(adapter, pos)} ctrl=$ctrl shift=$shift"
+        }
         when {
             ctrl -> {
                 statCtrlShift++
@@ -510,10 +531,25 @@ class FileManagerHooks(private val module: XposedInterface) {
 
     private fun enterSelection(child: View, adapter: Any?, pos: Int, rv: ViewGroup) {
         val handled = runCatching { child.performLongClick() }.getOrDefault(false)
+        diagOnce("enter:${adapter?.javaClass?.name}:$handled:$pos") {
+            "enter adapter=${adapter?.javaClass?.simpleName} longClick=$handled pos=$pos " +
+                "start=${adapter?.let { apiOf(it.javaClass).start != null }}"
+        }
         if (handled) return
         if (adapter == null || pos < 0) return
         runCatching { apiOf(adapter.javaClass).start?.invoke(adapter, pos) }
         setChecked(adapter, rv, pos, true)
+    }
+
+    /** 宿主的 `FileInfo.isDirectory`（公开字段）。 */
+    private fun Any.isDirectoryOf(): Boolean = runCatching {
+        javaClass.getField("isDirectory").getBoolean(this)
+    }.getOrDefault(false)
+
+    private fun unflattenOf(adapter: Any?, pos: Int): String {
+        if (adapter == null || pos < 0) return "n/a"
+        val pair = unflatten(adapter, pos) ?: return "null"
+        return "${pair.first}/${pair.second}"
     }
 
     private fun rangeSelect(rv: ViewGroup, adapter: Any?, from: Int, to: Int) {
@@ -730,10 +766,13 @@ class FileManagerHooks(private val module: XposedInterface) {
     /** 图标位移 = 目标位移 × 当前进度；进度归零时顺手清掉条目。 */
     private fun applyIconShifts(rv: ViewGroup, values: Map<View, Float>) {
         val shifts = iconShifts[rv] ?: return
+        val icons = hoverIcons[rv]
         for (item in shifts.keys.toList()) {
             val shift = shifts[item] ?: continue
             val v = values[item] ?: 0f
-            val icon = iconOf(item)
+            // 只认悬停开始时挑中的那一个视图：可见性/尺寸变了之后 iconOf() 可能换人，
+            // 换人就会出现「被放大的那张没人复位 → 回缩时先缩小再闪现回原样」。
+            val icon = icons?.get(item) ?: iconOf(item)
             if (icon != null) {
                 // 跟随光标轻微位移 + 随悬停进度稍微放大（1 → 1.06）
                 icon.translationX = shift[0] * v
@@ -750,6 +789,7 @@ class FileManagerHooks(private val module: XposedInterface) {
                     icon.scaleY = 1f
                 }
                 shifts.remove(item)
+                icons?.remove(item)
             }
         }
     }
@@ -760,8 +800,17 @@ class FileManagerHooks(private val module: XposedInterface) {
         if (isSidebar(rv)) return
         when (ev.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
+                diagOnce("hover:${rv.javaClass.name}:${rv.id}") {
+                    "hover rv=${rv.javaClass.simpleName} id=${rv.id} cls=${rv.javaClass.name}"
+                }
                 val child = findChildUnder(rv, ev.x, ev.y)?.takeIf { isListItem(rv, it) }
                 lastHoverAt = "${ev.rawX.toInt()},${ev.rawY.toInt()}"
+                // 光标移动够远就刷一次诊断（空地上也要能读到位置，方便定位问题）
+                val moved = kotlin.math.abs(ev.rawX - lastHoverX) > 30f ||
+                    kotlin.math.abs(ev.rawY - lastHoverY) > 30f
+                lastHoverX = ev.rawX
+                lastHoverY = ev.rawY
+                if (moved) flushStats()
                 recordHoverPoint(rv, ev.x, ev.y)
                 if (child == null) {
                     exitHover(rv)
@@ -797,10 +846,12 @@ class FileManagerHooks(private val module: XposedInterface) {
 
     private fun updateIconShiftTarget(rv: ViewGroup, item: View) {
         if (isListMode(rv, item)) return
-        if (iconOf(item) == null) {
+        val hoveredIcon = iconOf(item)
+        if (hoveredIcon == null) {
             diagOnce("no_icon:${item.javaClass.name}") { "no_icon cls=${item.javaClass.simpleName} children=${childNames(item)}" }
             return
         }
+        hoverIcons.getOrPut(rv) { HashMap() }[item] = hoveredIcon
         val point = hoverPoint[rv] ?: return
         val cx = (item.left + item.right) / 2f
         val cy = (item.top + item.bottom) / 2f
@@ -824,7 +875,14 @@ class FileManagerHooks(private val module: XposedInterface) {
 
     private fun stopSelection(rv: ViewGroup) {
         val adapter = selectionAdapter(rv) ?: return
+        // 最近/文档那套有 ActionMode，宿主的 `onActionItemClicked` 末行就是 actionMode.finish()。
         runCatching { apiOf(adapter.javaClass).stop?.invoke(adapter) }
+        if (apiOf(adapter.javaClass).isInSelectionMode != null) return
+        // 「我的平板」那套没有 ActionMode 成员（FileFragment 自己持有 callback），
+        // 照宿主 `FileMultiChoiceCallback` 的收尾来：exitActionMode() + 清掉 choice list。
+        val callback = hostChoiceCallback(rv.context, adapter) ?: return
+        runCatching { callback.javaClass.getMethod("exitActionMode").invoke(callback) }
+        runCatching { adapter.javaClass.getMethod("clearAllChoice").invoke(adapter) }
     }
 
     private fun isChildChecked(item: View): Boolean = runCatching {
@@ -863,14 +921,27 @@ class FileManagerHooks(private val module: XposedInterface) {
                 val moving = key == "move"
                 val paste = Class.forName("com.android.fileexplorer.model.PasteFileInstance", false, cl)
                 val instance = paste.getMethod("getInstance").invoke(null) ?: return false
-                paste.getMethod(
-                    "setPasteFileInfos",
-                    List::class.java,
-                    Boolean::class.javaPrimitiveType,
-                    String::class.java,
-                ).invoke(instance, targets, moving, hostPageName(cl))
+                // 最近/文档：`setPasteFileInfos(list, moving, pageName)`；
+                // 我的平板（FileMultiChoiceCallback）：`setPasteFileInfos(list, moving)`，没有 pageName。
+                val withPage = runCatching {
+                    paste.getMethod(
+                        "setPasteFileInfos",
+                        List::class.java,
+                        Boolean::class.javaPrimitiveType,
+                        String::class.java,
+                    )
+                }.getOrNull()
+                if (withPage != null) {
+                    withPage.invoke(instance, targets, moving, hostPageName(cl))
+                } else {
+                    paste.getMethod(
+                        "setPasteFileInfos",
+                        List::class.java,
+                        Boolean::class.javaPrimitiveType,
+                    ).invoke(instance, targets, moving)
+                }
                 val util = Class.forName("com.android.fileexplorer.model.Util", false, cl)
-                util.getMethod(
+                val picker = util.getMethod(
                     "copyOrMoveFile",
                     Activity::class.java,
                     Int::class.javaPrimitiveType,
@@ -879,20 +950,33 @@ class FileManagerHooks(private val module: XposedInterface) {
                     Boolean::class.javaPrimitiveType,
                     Boolean::class.javaPrimitiveType,
                     Boolean::class.javaPrimitiveType,
-                ).invoke(
-                    null,
-                    activity,
-                    stringId(ctx, if (moving) "move_to" else "copy_to"),
-                    stringId(ctx, if (moving) "operation_move" else "operation_copy"),
-                    true, true, true, false,
                 )
+                // 目标选择器上「能不能选 U 盘 / 小米云盘 / MTP」：宿主按当前设备下标给
+                // （`idx != 12, idx != 6, idx != 6`）。能从我的平板的 callback 里读到下标就用它，
+                // 否则沿用 FileOpMultiChoiceListener 的 true,true,true。
+                val pick = selectionAdapter(rv)?.let { hostPickFlags(ctx, it) }
+                val titleRes = stringId(ctx, if (moving) "move_to" else "copy_to")
+                val opRes = stringId(ctx, if (moving) "operation_move" else "operation_copy")
+                if (pick != null) {
+                    picker.invoke(null, activity, titleRes, opRes, pick[0], pick[1], pick[2], true)
+                } else {
+                    picker.invoke(null, activity, titleRes, opRes, true, true, true, false)
+                }
             } else {
                 val manager = hostOperationManager(activity, cl) ?: return false
                 val fiClass = Class.forName("com.android.fileexplorer.model.FileInfo", false, cl)
                 when (key) {
-                    "send" -> manager.javaClass
-                        .getMethod("send", List::class.java, String::class.java)
-                        .invoke(manager, targets, hostPageName(cl))
+                    "send" -> {
+                        // 最近/文档：`send(list, pageName)`；我的平板（FileMultiChoiceCallback）：`send(list)`
+                        val withPage = runCatching {
+                            manager.javaClass.getMethod("send", List::class.java, String::class.java)
+                        }.getOrNull()
+                        if (withPage != null) {
+                            withPage.invoke(manager, targets, hostPageName(cl))
+                        } else {
+                            manager.javaClass.getMethod("send", List::class.java).invoke(manager, targets)
+                        }
+                    }
 
                     "delete" -> manager.javaClass.getMethod(
                         "deleteFiles",
@@ -943,11 +1027,18 @@ class FileManagerHooks(private val module: XposedInterface) {
 
     /** adapter 的 `getCheckedItems()`，把 FileItem 也转成 FileInfo（与宿主 getCheckedItem() 一致）。 */
     private fun hostCheckedItems(adapter: Any): List<Any>? = runCatching {
+        val cl = adapter.javaClass.classLoader ?: return null
+        val fiClass = Class.forName("com.android.fileexplorer.model.FileInfo", false, cl)
+        // 「我的平板」：`getCheckedItems()` 返回的是 FileListItemVO，元素没法直接用；
+        // 宿主自己用的是 `getChoiceList()`（元素已经是 FileInfo，`restoreFileInfoList` 就取的这个）。
+        val choiceList = methodOrNull(adapter.javaClass, "getChoiceList")?.invoke(adapter) as? List<*>
+        if (choiceList != null) {
+            val infos = choiceList.filterNotNull().filter { fiClass.isInstance(it) }
+            if (infos.isNotEmpty()) return infos
+        }
         val method = apiOf(adapter.javaClass).checkedItems
             ?: adapter.javaClass.getMethod("getCheckedItems")
         val raw = method.invoke(adapter) as? List<*> ?: return null
-        val cl = adapter.javaClass.classLoader ?: return null
-        val fiClass = Class.forName("com.android.fileexplorer.model.FileInfo", false, cl)
         val convert = runCatching {
             Class.forName("com.android.fileexplorer.model.Util", false, cl)
                 .methods.firstOrNull { it.name == "getFileInfoV2" && it.parameterCount == 1 }
@@ -956,39 +1047,144 @@ class FileManagerHooks(private val module: XposedInterface) {
             when {
                 entry == null -> null
                 fiClass.isInstance(entry) -> entry
-                else -> runCatching { convert?.invoke(null, entry) }.getOrNull()
+                // FileListItemVO.info 就是宿主用的 FileInfo（与 ItemVOHelper.restoreFileInfoList 一致）
+                else -> runCatching {
+                    findField(entry.javaClass, "info")?.also { it.isAccessible = true }?.get(entry)
+                }.getOrNull()?.takeIf { fiClass.isInstance(it) }
+                    ?: runCatching { convert?.invoke(null, entry) }.getOrNull()
             }
         }.ifEmpty { null }
     }.getOrNull()
 
     /** 光标下这一项对应的 `FileInfo`（不走选中态，直接从 adapter 的 expandableList 里取）。 */
     private fun hostFileInfo(rv: ViewGroup, item: View): Any? = runCatching {
-        val adapter = adapterOf(rv) ?: return null
+        val adapter = adapterOf(rv)
+        if (adapter == null) {
+            diagOnce("nofi:adapter") { "nofi adapter=null rv=${rv.javaClass.simpleName}" }
+            return null
+        }
         val position = positionOf(rv, item)
-        if (position < 0) return null
-        val field = findField(adapter.javaClass, "expandableList") ?: return null
+        if (position < 0) {
+            diagOnce("nofi:pos:${adapter.javaClass.name}") {
+                "nofi pos<0 adapter=${adapter.javaClass.simpleName} rv=${rv.javaClass.simpleName}"
+            }
+            return null
+        }
+        val field = findField(adapter.javaClass, "expandableList")
+        if (field == null) {
+            // 「我的平板」是另一套适配器（FileSimpleAdapter 家族，没有 expandableList）
+            return listItemFileInfo(adapter, position)
+        }
         field.isAccessible = true
-        val list = field.get(adapter) ?: return null
+        val list = field.get(adapter)
+        if (list == null) {
+            diagOnce("nofi:list:${adapter.javaClass.name}") { "nofi list=null" }
+            return null
+        }
         val flat = list.javaClass
             .getMethod("getUnflattenedPosition", Int::class.javaPrimitiveType)
-            .invoke(list, position) ?: return null
+            .invoke(list, position)
+        if (flat == null) {
+            diagOnce("nofi:flat:${adapter.javaClass.name}") { "nofi flat=null pos=$position" }
+            return null
+        }
         val group = list.javaClass
             .getMethod("getExpandableGroup", flat.javaClass)
-            .invoke(list, flat) ?: return null
+            .invoke(list, flat)
+        if (group == null) {
+            diagOnce("nofi:group:${adapter.javaClass.name}") { "nofi group=null pos=$position" }
+            return null
+        }
         val childPos = flat.javaClass.getField("childPos").getInt(flat)
-        val items = group.javaClass.getMethod("getItems").invoke(group) as? List<*> ?: return null
-        val raw = items.getOrNull(childPos) ?: return null
-        val cl = adapter.javaClass.classLoader ?: return null
+        val items = group.javaClass.getMethod("getItems").invoke(group) as? List<*>
+        if (items == null) {
+            diagOnce("nofi:items:${adapter.javaClass.name}") { "nofi items=null" }
+            return null
+        }
+        val raw = items.getOrNull(childPos)
+        if (raw == null) {
+            diagOnce("nofi:raw:${adapter.javaClass.name}:$childPos") {
+                "nofi raw=null childPos=$childPos size=${items.size}"
+            }
+            return null
+        }
+        val cl = adapter.javaClass.classLoader
+        if (cl == null) {
+            diagOnce("nofi:cl") { "nofi classloader=null" }
+            return null
+        }
         val fiClass = Class.forName("com.android.fileexplorer.model.FileInfo", false, cl)
         if (fiClass.isInstance(raw)) {
             raw
         } else {
             // 云盘/最近列表里挂的是 FileItem，宿主的 getCheckedItem() 也是这么转的
             val util = Class.forName("com.android.fileexplorer.model.Util", false, cl)
-            util.methods.firstOrNull { it.name == "getFileInfoV2" && it.parameterCount == 1 }
-                ?.invoke(null, raw)
+            val convert = util.methods.firstOrNull { it.name == "getFileInfoV2" && it.parameterCount == 1 }
+                ?: return null
+            val converted = convert.invoke(null, raw)
+            if (converted == null) {
+                diagOnce("nofi:convert:${raw.javaClass.name}") {
+                    "nofi convert=null raw=${raw.javaClass.simpleName} pos=$position"
+                }
+            }
+            converted
         }
-    }.getOrNull()
+    }.getOrElse {
+        diagOnce("nofi:ex:${it.javaClass.name}") { "nofi exception ${it.javaClass.simpleName}: ${it.message}" }
+        null
+    }
+
+    /**
+     * 「我的平板」这条链路的单项 FileInfo。
+     *
+     * 反编译 `view/fileitem/NewFileListRecycleAdapter.java` + `ItemVOHelper.restoreFileInfoList`：
+     * `FileSimpleAdapter.mDatas.get(pos)` 是 `FileListItemVO`，它身上的 `info` 字段就是宿主做动作时用的
+     * `FileInfo`（`restoreFileInfoList` 就是 `(FileInfo) vo.info`）。
+     */
+    private fun listItemFileInfo(adapter: Any, position: Int): Any? = runCatching {
+        val datas = findField(adapter.javaClass, "mDatas")
+            ?.also { it.isAccessible = true }?.get(adapter) as? List<*>
+        if (datas == null) {
+            diagOnce("nofi:datas:${adapter.javaClass.name}") {
+                "nofi no_mDatas adapter=${adapter.javaClass.simpleName} pos=$position"
+            }
+            return null
+        }
+        val vo = datas.getOrNull(position)
+        if (vo == null) {
+            diagOnce("nofi:vo:${adapter.javaClass.name}:$position") {
+                "nofi vo=null pos=$position size=${datas.size}"
+            }
+            return null
+        }
+        val info = runCatching {
+            findField(vo.javaClass, "info")?.also { it.isAccessible = true }?.get(vo)
+        }.getOrNull()
+        val cl = adapter.javaClass.classLoader
+        if (cl == null) {
+            diagOnce("nofi:cl") { "nofi classloader=null" }
+            return null
+        }
+        val fiClass = Class.forName("com.android.fileexplorer.model.FileInfo", false, cl)
+        when {
+            info == null -> {
+                diagOnce("nofi:info:${vo.javaClass.name}") {
+                    "nofi info=null vo=${vo.javaClass.simpleName} pos=$position"
+                }
+                null
+            }
+            fiClass.isInstance(info) -> info
+            else -> {
+                diagOnce("nofi:infoCls:${info.javaClass.name}") {
+                    "nofi info_cls=${info.javaClass.simpleName} vo=${vo.javaClass.simpleName} pos=$position"
+                }
+                null
+            }
+        }
+    }.getOrElse {
+        diagOnce("nofi:voEx:${it.javaClass.name}") { "nofi vo exception ${it.javaClass.simpleName}: ${it.message}" }
+        null
+    }
 
     /** 当前 Activity（宿主把它当作 `IBaseActivityOpInterface` 用）。 */
     private fun hostActivity(ctx: Context): Any? {
@@ -1021,6 +1217,50 @@ class FileManagerHooks(private val module: XposedInterface) {
     }.getOrDefault("")
 
     /**
+     * 「我的平板」页的选择回调。
+     *
+     * 反编译 `fragment/FileFragment.java` 可以看到：这个页面用的是 `NewFileListRecycleAdapter`
+     * （`FileSimpleAdapter` 家族，没有 `expandableList`，也没有 `isInSelectionMode`），
+     * 多选/动作全在 `FileFragment.mMultiChoiceCallback`（`FileMultiChoiceCallback`）里，
+     * 选中项由 `ItemVOHelper.restoreFileInfoList(adapter.getCheckedItems())` 取出。
+     *
+     * 这里顺着 fragment 的 `mRecycleAdapter` 字段精确匹配当前 rv 用的适配器，
+     * 避免多 tab 时拿错 fragment。
+     */
+    private fun hostChoiceCallback(ctx: Context, adapter: Any): Any? = runCatching {
+        val activity = hostActivity(ctx) ?: return null
+        val fm = runCatching {
+            activity.javaClass.getMethod("getSupportFragmentManager").invoke(activity)
+        }.getOrNull() ?: return null
+        val fragments = runCatching {
+            fm.javaClass.getMethod("getFragments").invoke(fm) as? List<*>
+        }.getOrNull() ?: return null
+        for (f in fragments) {
+            if (f == null) continue
+            val own = findField(f.javaClass, "mRecycleAdapter")
+                ?.also { it.isAccessible = true }?.get(f)
+            if (own != adapter) continue
+            val cb = findField(f.javaClass, "mMultiChoiceCallback")
+                ?.also { it.isAccessible = true }?.get(f)
+            if (cb != null) return cb
+        }
+        null
+    }.getOrNull()
+
+    /**
+     * 复制/移动时目标选择器上「能不能选 U 盘 / 小米云盘 / MTP」。
+     *
+     * 宿主是按当前设备下标给的：`FileMultiChoiceCallback.copyOrMoveFile(..., idx != 12, idx != 6, idx != 6, true)`，
+     * 这里直接从回调对象上读同一个下标，保证和宿主一致。
+     */
+    private fun hostPickFlags(ctx: Context, adapter: Any): BooleanArray? = runCatching {
+        val cb = hostChoiceCallback(ctx, adapter) ?: return null
+        val idx = findField(cb.javaClass, "mCurrentDeviceIndex")
+            ?.also { it.isAccessible = true }?.get(cb) as? Int ?: return null
+        booleanArrayOf(idx != 12, idx != 6, idx != 6)
+    }.getOrNull()
+
+    /**
      * 光标处弹出柔光玻璃菜单。
      *
      * 右键本身不改选中状态；某个动作确实要走宿主的批量操作时（发送/移动/删除/更多），
@@ -1036,11 +1276,25 @@ class FileManagerHooks(private val module: XposedInterface) {
         val adapterForMenu = selectionAdapter(rv)
         val inSelection = adapterForMenu != null && isInSelectionMode(adapterForMenu)
 
-        val actions = ArrayList<Pair<String, () -> Unit>>()
+        // 与宿主 `onPrepareActionMode` 同一套规则：
+        // 发送 = 选中项里有文件夹就灰；打开 = 多选时灰（不是隐藏）；重命名/详情 = 只有一项时才可点。
+        val menuTargets = hostActionTargets(rv, item).orEmpty()
+        val menuCount = if (inSelection && menuTargets.isNotEmpty()) menuTargets.size else 1
+        val hasDirectory = menuTargets.any { it.isDirectoryOf() }
+        fun enabledFor(key: String): Boolean = when (key) {
+            "open" -> !inSelection
+            "send" -> !hasDirectory
+            "rename", "detail" -> menuCount == 1
+            else -> true
+        }
+
+        val actions = ArrayList<GlassMenuOverlay.Entry>()
         for (action in MENU_ACTIONS) {
             if (action.key !in enabled) continue
-            if (inSelection && action.key == "open") continue
-            actions += action.label to {
+            actions += GlassMenuOverlay.Entry(
+                label = action.label,
+                enabled = enabledFor(action.key),
+                onClick = {
                 dismissMenu()
                 if (action.key == "path") {
                     runCatching { copyPathToClipboard(rv, item) }
@@ -1074,14 +1328,19 @@ class FileManagerHooks(private val module: XposedInterface) {
                         runCatching { button?.performClick() }
                     }, 280L)
                 }
-            }
+                },
+            )
         }
-        Diag.write("filemgr_menu", "enter actions=${actions.size} enabled=$enabled")
+        Diag.write(
+            "filemgr_menu",
+            "enter n=${actions.size} items=$enabled count=$menuCount dir=$hasDirectory " +
+                "grey=${actions.filter { !it.enabled }.joinToString(",") { it.label }}",
+        )
         if (actions.isEmpty()) return
 
         // 交给 Miuix 原版 GlassPopup：位置、尺寸、圆角形变、morph 动画全部由组件负责，
         // 模块只给它「锚点（光标左上角）+ 菜单项」。
-        val entries = actions.map { (label, run) -> GlassMenuOverlay.Entry(label, run) }
+        val entries = actions
         // 覆盖层绑在 DecorView 上：深浅模式切换会让 Activity 重建，旧窗口连同覆盖层一起销毁；
         // 这时必须换一个绑到新窗口的实例，否则右键会静默失效（00:56 那次就是这么坏的）。
         val root = rv.rootView
@@ -1306,6 +1565,17 @@ class FileManagerHooks(private val module: XposedInterface) {
         Diag.write("filemgr_icon", build())
     }
 
+    private fun parentChain(start: View): String {
+        val names = ArrayList<String>()
+        var cur: View? = start
+        var guard = 0
+        while (cur != null && guard++ < 6) {
+            names.add("${cur.javaClass.simpleName}#${cur.id}")
+            cur = cur.parent as? View
+        }
+        return names.joinToString("<")
+    }
+
     private fun childNames(item: View): String = runCatching {
         if (item !is ViewGroup) return "leaf"
         (0 until minOf(item.childCount, 6)).joinToString(",") {
@@ -1403,7 +1673,10 @@ class FileManagerHooks(private val module: XposedInterface) {
         var a: Any? = adapterOf(rv)
         var guard = 0
         while (a != null && guard++ < 4) {
-            if (apiOf(a.javaClass).isInSelectionMode != null) return a
+            // 最近/文档：ActionMode 那套用 isInSelectionMode；
+            // 我的平板：FileSimpleAdapter 家族用的是 miuix 的 isSelectionModeActive。
+            val api = apiOf(a.javaClass)
+            if (api.isInSelectionMode != null || api.isSelectionModeActive != null) return a
             a = wrappedOf(a)
         }
         null
@@ -1425,7 +1698,12 @@ class FileManagerHooks(private val module: XposedInterface) {
     }.getOrNull()
 
     private fun isInSelectionMode(adapter: Any): Boolean = runCatching {
-        apiOf(adapter.javaClass).isInSelectionMode?.invoke(adapter) as? Boolean ?: false
+        val api = apiOf(adapter.javaClass)
+        val viaMode = (api.isInSelectionMode?.invoke(adapter)
+            ?: api.isSelectionModeActive?.invoke(adapter)) as? Boolean
+        viaMode
+            ?: ((methodOrNull(adapter.javaClass, "getChoiceList")
+                ?.invoke(adapter) as? List<*>)?.isNotEmpty() == true)
     }.getOrDefault(false)
 
     private fun unflatten(adapter: Any, position: Int): Pair<Int, Int>? = runCatching {
@@ -1454,6 +1732,7 @@ class FileManagerHooks(private val module: XposedInterface) {
 
     private data class AdapterApi(
         val isInSelectionMode: Method?,
+        val isSelectionModeActive: Method?,
         val start: Method?,
         val stop: Method?,
         val clearAll: Method?,
@@ -1465,6 +1744,7 @@ class FileManagerHooks(private val module: XposedInterface) {
     private fun apiOf(cls: Class<*>): AdapterApi = adapterApiCache.getOrPut(cls) {
         AdapterApi(
             isInSelectionMode = methodOrNull(cls, "isInSelectionMode"),
+            isSelectionModeActive = methodOrNull(cls, "isSelectionModeActive"),
             start = methodOrNull(cls, "startMultipleChoiceMode", Int::class.javaPrimitiveType!!),
             stop = methodOrNull(cls, "stopMultipleChoiceMode"),
             clearAll = methodOrNull(cls, "clearAll"),

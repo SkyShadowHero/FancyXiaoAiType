@@ -6,12 +6,14 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -20,7 +22,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.Lifecycle
@@ -35,6 +42,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.skyshadowhero.fancypad.L
+import io.github.skyshadowhero.fancypad.hooks.Diag
 import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -87,8 +95,12 @@ import top.yukonga.miuix.kmp.theme.ThemeController
  */
 internal class GlassMenuOverlay(private val hostView: View) {
 
-    /** 一个菜单项：文字 + 点击后做什么。 */
-    internal class Entry(val label: String, val onClick: () -> Unit)
+    /** 一个菜单项：文字 + 是否可用（灰掉）+ 点击后做什么。 */
+    internal class Entry(
+        val label: String,
+        val enabled: Boolean = true,
+        val onClick: () -> Unit,
+    )
 
     /** 宿主进程里加载模块自己的类（Compose / Miuix 都在模块 APK 里）。 */
     private val appContext: Context = object : ContextWrapper(hostView.context) {
@@ -272,10 +284,29 @@ internal class GlassMenuOverlay(private val hostView: View) {
 @Composable
 private fun MenuContent(overlay: GlassMenuOverlay) {
     MiuixTheme(controller = remember { ThemeController(ColorSchemeMode.System) }) {
+        val windowInfo = LocalWindowInfo.current
+        val density = LocalDensity.current
+        LaunchedEffect(overlay.showing) {
+            if (overlay.showing) {
+                Diag.write(
+                    "filemgr_menu",
+                    "compose show anchor=${overlay.anchorRect} container=${windowInfo.containerSize} " +
+                        "density=${density.density}",
+                )
+            }
+        }
+        var loggedSize by remember { mutableStateOf(IntSize.Zero) }
         CompositionLocalProvider(LocalDisplayCutoutFixEnabled provides false) {
             // 外层 Rtl：`placeGlassPopup` 取 `anchor.left`，面板左上角钉在光标上。
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier.fillMaxSize().onGloballyPositioned {
+                        if (it.size != loggedSize) {
+                            loggedSize = it.size
+                            Diag.write("filemgr_menu", "compose root size=${it.size} pos=${it.positionInWindow()}")
+                        }
+                    },
+                ) {
                     GlassDropdownPopup(
                         show = overlay.showing,
                         onDismissRequest = { overlay.dismiss() },
@@ -286,7 +317,11 @@ private fun MenuContent(overlay: GlassMenuOverlay) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             overlay.entries.forEach { entry ->
                                 key(entry) {
-                                    GlassPopupItem(text = entry.label, onClick = { overlay.activate(entry) })
+                                    GlassPopupItem(
+                                        text = entry.label,
+                                        enabled = entry.enabled,
+                                        onClick = { overlay.activate(entry) },
+                                    )
                                 }
                             }
                         }
