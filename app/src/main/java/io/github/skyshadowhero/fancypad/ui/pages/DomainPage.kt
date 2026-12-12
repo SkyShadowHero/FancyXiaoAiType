@@ -123,6 +123,7 @@ private fun DomainPage(
             uiState = uiState,
             gapMaxLand = gapMaxLand,
             gapMaxPort = gapMaxPort,
+            onOpenNewWindowApps = { onPush(RouteCaptionNewWindowApps) },
             padding = padding,
             scaffoldPadding = scaffoldPadding,
         )

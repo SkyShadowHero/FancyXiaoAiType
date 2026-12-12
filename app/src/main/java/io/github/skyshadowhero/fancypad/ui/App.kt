@@ -131,6 +131,12 @@ class AppUiState {
     /** 始终显示「新窗口」按钮（框架只在支持多实例时才加）。 */
     var captionAlwaysNewWindow by mutableStateOf(false)
 
+    /** 「始终显示新窗口」名单模式：true=白名单（默认），false=黑名单。 */
+    var captionNewWindowWhitelist by mutableStateOf(PrefKeys.CAPTION_NEW_WINDOW_WHITELIST_DEFAULT)
+
+    /** 「始终显示新窗口」的白/黑名单包名（换行分隔）。 */
+    var captionNewWindowApps by mutableStateOf("")
+
     /** 隐藏三个控制点（不画，点击区域还在）。 */
     var captionHideDots by mutableStateOf(false)
 
@@ -473,6 +479,15 @@ private fun loadConfigInto(uiState: AppUiState) {
     uiState.captionAlwaysNewWindow = p.runCatching {
         getBoolean(PrefKeys.CAPTION_ALWAYS_NEW_WINDOW, false)
     }.getOrDefault(false)
+    uiState.captionNewWindowWhitelist = p.runCatching {
+        getBoolean(
+            PrefKeys.CAPTION_NEW_WINDOW_WHITELIST,
+            PrefKeys.CAPTION_NEW_WINDOW_WHITELIST_DEFAULT,
+        )
+    }.getOrDefault(PrefKeys.CAPTION_NEW_WINDOW_WHITELIST_DEFAULT)
+    uiState.captionNewWindowApps = p.runCatching {
+        getString(PrefKeys.CAPTION_NEW_WINDOW_APPS, "")
+    }.getOrNull().orEmpty()
     uiState.captionHideDots = p.runCatching {
         getBoolean(PrefKeys.CAPTION_HIDE_DOTS, false)
     }.getOrDefault(false)

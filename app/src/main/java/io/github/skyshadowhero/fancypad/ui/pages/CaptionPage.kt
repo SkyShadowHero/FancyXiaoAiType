@@ -18,7 +18,14 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -41,11 +48,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import io.github.skyshadowhero.fancypad.PackageListCodec
 import io.github.skyshadowhero.fancypad.PrefKeys
 import io.github.skyshadowhero.fancypad.R
 import io.github.skyshadowhero.fancypad.hooks.CaptionButtons
 import kotlin.math.roundToInt
 import io.github.skyshadowhero.fancypad.ui.ds.*
+import io.github.skyshadowhero.fancypad.ui.utils.*
 
 /**
  * 控制菜单里一个按钮的界面信息。
@@ -154,10 +163,14 @@ fun CaptionFeaturesPage(
     uiState: AppUiState,
     padding: PaddingValues,
     scaffoldPadding: PaddingValues,
+    onOpenNewWindowApps: () -> Unit,
 ) {
     val hidden = CaptionButtons.parseKeys(uiState.captionButtonHidden)
     val closeOn = closeButtonEnabled(hidden)
     val newWindowOn = newWindowButtonEnabled(hidden)
+
+    val newWindowSelectedApps = runCatching { PackageListCodec.decode(uiState.captionNewWindowApps) }
+        .getOrDefault(emptySet())
 
     CaptionList(padding, scaffoldPadding) {
         item { SmallTitle("小窗控制器") }
@@ -221,6 +234,39 @@ fun CaptionFeaturesPage(
                     },
                     enabled = newWindowOn,
                 )
+                // 与输入法各页新选项一致：展开 + 淡入出现、收缩 + 淡出消失。
+                AnimatedVisibility(
+                    visible = newWindowOn && uiState.captionAlwaysNewWindow,
+                    enter = expandVertically(animationSpec = tween(220)) +
+                        fadeIn(animationSpec = tween(220)),
+                    exit = shrinkVertically(animationSpec = tween(180)) +
+                        fadeOut(animationSpec = tween(140)),
+                ) {
+                    Column {
+                        GlassDropdownPreference(
+                            title = "名单模式",
+                            items = listOf("白名单", "黑名单"),
+                            selectedIndex = if (uiState.captionNewWindowWhitelist) 0 else 1,
+                            backdrop = LocalPageBackdrop.current,
+                            onSelectedIndexChange = { index ->
+                                val checked = index == 0
+                                uiState.captionNewWindowWhitelist = checked
+                                uiState.save { e ->
+                                    e.putBoolean(PrefKeys.CAPTION_NEW_WINDOW_WHITELIST, checked)
+                                }
+                            },
+                        )
+                        ArrowPreference(
+                            title = "生效的应用",
+                            summary = if (newWindowSelectedApps.isEmpty()) {
+                                if (uiState.captionNewWindowWhitelist) "未选择（谁都不显示）" else "未选择（不排除）"
+                            } else {
+                                "已选择 ${newWindowSelectedApps.size} 个"
+                            },
+                            onClick = onOpenNewWindowApps,
+                        )
+                    }
+                }
                 SwitchPreference(
                     checked = uiState.captionHideDots,
                     onCheckedChange = { checked ->

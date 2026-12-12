@@ -28,9 +28,18 @@ object AppCatalog {
     private var cachedAt = 0L
 
     /** 读取（带 60 秒缓存，避免每次打开选择器都全量扫描）。 */
-    fun load(context: Context): List<InstalledApp> {
+    fun load(context: Context): List<InstalledApp> = load(context, force = false)
+
+    /**
+     * 下拉刷新用：清空缓存后重新全量扫描，保证新装/卸载的应用立刻反映出来。
+     */
+    fun reload(context: Context): List<InstalledApp> = load(context, force = true)
+
+    private fun load(context: Context, force: Boolean): List<InstalledApp> {
         val now = System.currentTimeMillis()
-        cache?.let { if (now - cachedAt < CACHE_TTL_MS) return it }
+        if (!force) {
+            cache?.let { if (now - cachedAt < CACHE_TTL_MS) return it }
+        }
 
         val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)

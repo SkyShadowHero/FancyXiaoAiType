@@ -614,7 +614,7 @@ public final class CaptionHooks {
                                 if (HookPrefs.captionForceClose()) {
                                     addForceCloseButton(bar, dot, true);
                                 }
-                                if (HookPrefs.captionAlwaysNewWindow()) {
+                                if (newWindowAllowed(dot)) {
                                     addNewWindowButton(bar, chain.getArg(2));
                                 }
                             }
@@ -823,6 +823,34 @@ public final class CaptionHooks {
     }
 
     /**
+     * 「始终显示新窗口」是否对当前任务放行。
+     *
+     * <p>两条菜单路径都传host进来（普通小窗是 {@code MiuiDecorationDot}，OS4 多分屏是
+     * controller），包名走 {@link #resolveTaskInfo} / {@link #packageOf} 这条已有链路 ——
+     * 和「彻底关闭」按钮取的是同一个任务信息，不会引入新的系统 API。
+     *
+     * <p>拿不到包名时：白名单拒绝（宁可少补），黑名单放行（无法判定就别误伤）。
+     */
+    private boolean newWindowAllowed(Object host) {
+        if (!HookPrefs.captionAlwaysNewWindow()) {
+            return false;
+        }
+        String pkg = null;
+        try {
+            ActivityManager.RunningTaskInfo info = resolveTaskInfo(host);
+            if (info != null) {
+                pkg = packageOf(info);
+            }
+        } catch (Throwable t) {
+            L.INSTANCE.w("event=caption_new_window_pkg_failed msg=" + t.getMessage());
+        }
+        boolean allowed = HookPrefs.captionNewWindowAppAllowed(pkg);
+        L.INSTANCE.i("event=caption_new_window_filter pkg=" + pkg + " allowed=" + allowed
+                + " whitelist=" + HookPrefs.captionNewWindowWhitelist());
+        return allowed;
+    }
+
+    /**
      * 补一个「新窗口」按钮。
      *
      * <p>框架只在「支持多实例」时才加它（{@code MiuiCaptionContainerView.init} 的 {@code z2}）。
@@ -945,7 +973,7 @@ public final class CaptionHooks {
                                 if (HookPrefs.captionForceClose()) {
                                     addForceCloseButton(bar, controller, false);
                                 }
-                                if (HookPrefs.captionAlwaysNewWindow()) {
+                                if (newWindowAllowed(controller)) {
                                     addNewWindowButton(bar, frameworkListener);
                                 }
                             }

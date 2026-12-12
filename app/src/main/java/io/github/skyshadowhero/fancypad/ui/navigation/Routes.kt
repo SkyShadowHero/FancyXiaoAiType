@@ -72,6 +72,14 @@ data object RouteCaptionFeatures : NavKey
 /** 小窗控制器 · 按钮：每个按钮的显隐与顺序。 */
 data object RouteCaptionButtons : NavKey
 
+/**
+ * 小窗控制器 · 「新窗口」按钮的生效应用名单。
+ *
+ * 独立页面（不是弹窗）：列出设备上**全部**可启动应用，带搜索框，多选包名。
+ * 与 LSPosed 作用域无关 —— 名单在这里选，作用域只决定模块能不能注入。
+ */
+data object RouteCaptionNewWindowApps : NavKey
+
 data object RouteAppMenu : NavKey
 
 /** 主题设置：明暗模式与莫奈配色。从「信息」页进入。 */
@@ -196,6 +204,7 @@ fun NavKey.title(): String = when (this) {
     RouteParallel -> "平板动画修复"
     RouteCaptionFeatures -> "功能"
     RouteCaptionButtons -> "按钮"
+    RouteCaptionNewWindowApps -> "新窗口应用"
     RouteAppMenu -> "右键菜单"
     RouteTheme -> "主题设置"
     RouteCredits -> "致谢"
@@ -214,6 +223,7 @@ fun NavKey.icon(): ImageVector = when (this) {
     RouteParallel -> MiuixIcons.Layers
     RouteCaptionFeatures -> MiuixIcons.Tune
     RouteCaptionButtons -> MiuixIcons.GridView
+    RouteCaptionNewWindowApps -> MiuixIcons.ListView
     RouteAppMenu -> MiuixIcons.ListView
     RouteTheme -> MiuixIcons.Settings
     RouteCredits -> MiuixIcons.Info

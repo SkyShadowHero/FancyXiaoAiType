@@ -61,6 +61,11 @@ public final class HookPrefs {
     private static volatile boolean captionHideCurrentState = false;
     /** 始终显示「新窗口」按钮（框架只在支持多实例时才加）。 */
     private static volatile boolean captionAlwaysNewWindow = false;
+    /** 「始终显示新窗口」名单模式：true=白名单（默认），false=黑名单。 */
+    private static volatile boolean captionNewWindowWhitelist =
+            PrefKeys.CAPTION_NEW_WINDOW_WHITELIST_DEFAULT;
+    /** 「始终显示新窗口」的白/黑名单包名（换行分隔）。 */
+    private static volatile String captionNewWindowApps = "";
     /** 隐藏三个控制点（不画，但点击区域还在）。 */
     private static volatile boolean captionHideDots = false;
     private static volatile boolean appMenuEnabled = false;
@@ -206,6 +211,16 @@ public final class HookPrefs {
         }
         try {
             captionAlwaysNewWindow = p.getBoolean(PrefKeys.CAPTION_ALWAYS_NEW_WINDOW, false);
+        } catch (Throwable ignored) {
+        }
+        try {
+            captionNewWindowWhitelist = p.getBoolean(
+                    PrefKeys.CAPTION_NEW_WINDOW_WHITELIST,
+                    PrefKeys.CAPTION_NEW_WINDOW_WHITELIST_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            captionNewWindowApps = p.getString(PrefKeys.CAPTION_NEW_WINDOW_APPS, "");
         } catch (Throwable ignored) {
         }
         try {
@@ -381,6 +396,16 @@ public final class HookPrefs {
     /** 始终显示「新窗口」按钮。 */
     public static boolean captionAlwaysNewWindow() {
         return captionAlwaysNewWindow;
+    }
+
+    /** 「始终显示新窗口」名单模式：true=白名单，false=黑名单。 */
+    public static boolean captionNewWindowWhitelist() {
+        return captionNewWindowWhitelist;
+    }
+
+    /** 当前应用是否允许补「新窗口」按钮（按白/黑名单判定）。 */
+    public static boolean captionNewWindowAppAllowed(String pkg) {
+        return CaptionAppFilter.allowed(captionNewWindowWhitelist, captionNewWindowApps, pkg);
     }
 
     /** 隐藏三个控制点。 */

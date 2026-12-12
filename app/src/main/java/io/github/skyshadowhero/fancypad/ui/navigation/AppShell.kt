@@ -564,12 +564,22 @@ private fun NavPages(
                         uiState = uiState,
                         padding = padding,
                         scaffoldPadding = LocalPageScaffoldPadding.current,
+                        onOpenNewWindowApps = { onPush(RouteCaptionNewWindowApps) },
                     )
                 }
             }
             entry<RouteCredits>(swipeDismiss = NavSwipeDirection.LeftToRight) {
                 PageSurface(route = RouteCredits, scaffoldPadding = pagePadding) {
                     CreditsPage(
+                        padding = padding,
+                        scaffoldPadding = LocalPageScaffoldPadding.current,
+                    )
+                }
+            }
+            entry<RouteCaptionNewWindowApps>(swipeDismiss = NavSwipeDirection.LeftToRight) {
+                PageSurface(route = RouteCaptionNewWindowApps, scaffoldPadding = pagePadding) {
+                    CaptionAppListPage(
+                        uiState = uiState,
                         padding = padding,
                         scaffoldPadding = LocalPageScaffoldPadding.current,
                     )

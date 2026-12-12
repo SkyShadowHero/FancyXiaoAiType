@@ -8,6 +8,23 @@ object PrefKeys {
      */
     const val GROUP = "fancypad"
 
+    /**
+     * 「始终显示新窗口」的应用名单模式：true = 白名单，false = 黑名单。
+     *
+     * 只决定模块**补出来**的那个「新窗口」按钮给不给当前应用显示，
+     * 不影响框架自带的按钮，也不影响小窗控制器其它功能。
+     */
+    const val CAPTION_NEW_WINDOW_WHITELIST = "caption_new_window_whitelist"
+    const val CAPTION_NEW_WINDOW_WHITELIST_DEFAULT = true
+
+    /**
+     * 「始终显示新窗口」的白/黑名单包名（换行分隔，编码见 [PackageListCodec]）。
+     *
+     * 白名单模式下**空名单 = 谁都不生效**（必须显式勾选）；
+     * 黑名单模式下空名单 = 不排除任何应用。
+     */
+    const val CAPTION_NEW_WINDOW_APPS = "caption_new_window_apps"
+
     const val GAP_ENABLED = "gap_enabled"
 
     /** 横屏中心间隙（dip） */
