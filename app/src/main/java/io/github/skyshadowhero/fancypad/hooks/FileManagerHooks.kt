@@ -138,6 +138,9 @@ class FileManagerHooks(private val module: XposedInterface) {
     /** 指针在列表里的坐标。 */
     private val hoverPoint = WeakHashMap<ViewGroup, FloatArray>()
 
+    /** 是不是路径栏那个 RecyclerView（结果缓存，避免每次悬停都走父链）。 */
+    private val pathBarCache = WeakHashMap<ViewGroup, Boolean>()
+
     /** 按下层。 */
     private val pressValues = WeakHashMap<ViewGroup, Float>()
     private val pressTargets = WeakHashMap<ViewGroup, Float>()
@@ -445,7 +448,7 @@ class FileManagerHooks(private val module: XposedInterface) {
             return true
         }
         if (!intercepting || action != MotionEvent.ACTION_DOWN) return false
-        if (isSidebar(rv)) return false
+        if (isSidebar(rv) || isPathBar(rv)) return false
 
         statDown++
         if (statDown <= 3 || statDown % 20 == 0) flushStats()
@@ -504,7 +507,7 @@ class FileManagerHooks(private val module: XposedInterface) {
 
     /** 按下层：鼠标来源才跟踪（触摸走宿主 ripple）。 */
     private fun trackPressed(rv: ViewGroup, ev: MotionEvent) {
-        if (isSidebar(rv)) return
+        if (isSidebar(rv) || isPathBar(rv)) return
         if (!HookPrefs.fileManagerEnabled() ||
             !runCatching { ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE) }
                 .getOrDefault(false)
@@ -575,7 +578,7 @@ class FileManagerHooks(private val module: XposedInterface) {
     private fun drawOverlay(rv: ViewGroup, canvas: Canvas) {
         statDraw++
         if (statDraw <= 2) flushStats()
-        if (isSidebar(rv)) return
+        if (isSidebar(rv) || isPathBar(rv)) return
 
         val ctx = rv.context
         val density = ctx.resources.displayMetrics.density
@@ -797,7 +800,7 @@ class FileManagerHooks(private val module: XposedInterface) {
     // ------------------------------------------------------------------ 悬停
 
     private fun trackHover(rv: ViewGroup, ev: MotionEvent) {
-        if (isSidebar(rv)) return
+        if (isSidebar(rv) || isPathBar(rv)) return
         when (ev.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
                 diagOnce("hover:${rv.javaClass.name}:${rv.id}") {
@@ -1522,6 +1525,39 @@ class FileManagerHooks(private val module: XposedInterface) {
 
     private fun isSidebar(rv: ViewGroup): Boolean =
         rv.id != 0 && rv.id == id(rv.context, ID_NAV_RV)
+
+    /**
+     * 路径栏（`PathGallery` 里那个横向 RecyclerView）也是 `RecyclerView`，
+     * 我们挂的是 `RecyclerView` 类，所以悬停/按下遮罩、右键菜单都会顺带作用到路径段上 ——
+     * 表现就是「鼠标停在路径栏上，路径文字后面出现一块遮罩」。
+     * 路径栏不该被这套逻辑碰：按适配器 / id / 父链三重判断，结果按 rv 缓存。
+     */
+    private fun isPathBar(rv: ViewGroup): Boolean = pathBarCache.getOrPut(rv) {
+        runCatching {
+            val ctx = rv.context
+            val adapter = adapterOf(rv)
+            if (adapter != null && adapter.javaClass.name.endsWith("FilePathGalleyAdapter")) {
+                return@runCatching true
+            }
+            if (rv.id != 0 && rv.id == id(ctx, "scroll_container")) return@runCatching true
+            var parent: android.view.ViewParent? = rv.parent
+            var guard = 0
+            while (parent is View && guard++ < 8) {
+                val p = parent as View
+                val name = p.javaClass.name
+                if (name.endsWith("PathGallery") || name.endsWith("FileNavigationBar")) {
+                    return@runCatching true
+                }
+                if (p.id != 0 &&
+                    (p.id == id(ctx, "path_gallery") || p.id == id(ctx, "navigation_bar"))
+                ) {
+                    return@runCatching true
+                }
+                parent = p.parent
+            }
+            false
+        }.getOrDefault(false)
+    }
 
     private fun isRecyclerView(v: View): Boolean = runCatching {
         apiOfRv(v.javaClass).findChildViewUnder != null
