@@ -8,23 +8,6 @@ object PrefKeys {
      */
     const val GROUP = "fancypad"
 
-    /**
-     * 「始终显示新窗口」的应用名单模式：true = 白名单，false = 黑名单。
-     *
-     * 只决定模块**补出来**的那个「新窗口」按钮给不给当前应用显示，
-     * 不影响框架自带的按钮，也不影响小窗控制器其它功能。
-     */
-    const val CAPTION_NEW_WINDOW_WHITELIST = "caption_new_window_whitelist"
-    const val CAPTION_NEW_WINDOW_WHITELIST_DEFAULT = true
-
-    /**
-     * 「始终显示新窗口」的白/黑名单包名（换行分隔，编码见 [PackageListCodec]）。
-     *
-     * 白名单模式下**空名单 = 谁都不生效**（必须显式勾选）；
-     * 黑名单模式下空名单 = 不排除任何应用。
-     */
-    const val CAPTION_NEW_WINDOW_APPS = "caption_new_window_apps"
-
     const val GAP_ENABLED = "gap_enabled"
 
     /** 横屏中心间隙（dip） */
@@ -519,6 +502,23 @@ object PrefKeys {
     const val CAPTION_ALWAYS_NEW_WINDOW = "caption_always_new_window"
 
     /**
+     * 「始终显示新窗口」的应用名单模式：true = 白名单，false = 黑名单。
+     *
+     * 只决定模块**补出来**的那个「新窗口」按钮给不给当前应用显示，
+     * 不影响框架自带的按钮，也不影响小窗控制器其它功能。
+     */
+    const val CAPTION_NEW_WINDOW_WHITELIST = "caption_new_window_whitelist"
+    const val CAPTION_NEW_WINDOW_WHITELIST_DEFAULT = true
+
+    /**
+     * 「始终显示新窗口」的白/黑名单包名（换行分隔，编码见 [PackageListCodec]）。
+     *
+     * 白名单模式下**空名单 = 谁都不生效**（必须显式勾选）；
+     * 黑名单模式下空名单 = 不排除任何应用。
+     */
+    const val CAPTION_NEW_WINDOW_APPS = "caption_new_window_apps"
+
+    /**
      * 隐藏三个控制点。
      *
      * 只是不画（hook {@code MiuiDecorationDotView.onDraw}）—— surface 还在，
@@ -593,6 +593,37 @@ object PrefKeys {
 
     /** miuix-ui basic/Dropdown.kt → DropdownDefaults.MiddleVerticalPadding = 12.dp */
     const val APPMENU_PADDING_V_DEFAULT = 12f
+
+    // ==================================================================
+    // FancyPad：小米文件管理器（com.android.fileexplorer）键鼠适配
+    //
+    // 作用域 = 文件管理器自身（HyperOS 4 的平板版 UI）。默认**开启**：
+    // 这个域只改「键盘/鼠标进得来之后的交互」，触摸路径完全不动，
+    // 而且全部 hook 都是 runCatching 兜底 —— 出问题最多是功能没生效。
+    //
+    // 现状（真机 + 反编译取证，9.3.0.8）：
+    // - PC 那套（右键菜单 / hover / Ctrl·Shift 多选）只存在于 `mirror/*`（PC 模式变体），
+    //   平板版走的是 `CheckableChildRecyclerViewAdapter`，完全没看过鼠标按键；
+    // - 列表项（`GridItemView`）没有焦点态背景 → 方向键/Tab 移动焦点时**屏幕上看不出焦点在哪**；
+    // - `dispatchKeyEvent` 只认一个 Ctrl+C（keycode 31），Esc / Backspace / Delete / Ctrl+A 全无。
+    // ==================================================================
+
+    /** 文件管理器键鼠适配总开关。**默认关闭**：全部功能都要用户显式打开。 */
+    const val FILEMGR_ENABLED = "filemgr_enabled"
+
+    /**
+     * 右键菜单显示哪些操作（逗号分隔的 key）。
+     *
+     * key 与宿主菜单 id 的对应关系在 [io.github.skyshadowhero.fancypad.hooks.FileManagerHooks.MENU_ACTIONS]：
+     * `open` = 模块自己实现的「打开」，其余按 `R.id.<名字>` 去宿主菜单里找，找不到就不显示。
+     */
+    const val FILEMGR_MENU_ITEMS = "filemgr_menu_items"
+
+    const val FILEMGR_MENU_ITEMS_DEFAULT =
+        "open,send,move,delete,more"
+
+    /** 全部默认关闭：这一域会改变宿主交互，必须用户逐项打开。 */
+    const val FILEMGR_ENABLED_DEFAULT = false
 
     // ==================================================================
     // FancyPad：一镜到底（HyperViewScale）

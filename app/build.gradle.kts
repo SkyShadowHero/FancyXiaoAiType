@@ -125,7 +125,7 @@ dependencies {
     implementation("com.caverock:androidsvg-aar:1.4")
 
     // 0.9.5-beta04 是当前最新 Beta；全部 Miuix 模块保持同版，避免二进制 API 混用。
-    val miuixVersion = "0.9.5-beta04"
+    val miuixVersion = "0.9.5-rc02"
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:$miuixVersion")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:$miuixVersion")
     implementation("top.yukonga.miuix.kmp:miuix-icons-android:$miuixVersion")

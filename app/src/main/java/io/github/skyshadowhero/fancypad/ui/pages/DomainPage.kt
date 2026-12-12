@@ -123,7 +123,6 @@ private fun DomainPage(
             uiState = uiState,
             gapMaxLand = gapMaxLand,
             gapMaxPort = gapMaxPort,
-            onOpenNewWindowApps = { onPush(RouteCaptionNewWindowApps) },
             padding = padding,
             scaffoldPadding = scaffoldPadding,
         )
@@ -165,6 +164,7 @@ private fun DomainPage(
             uiState = uiState,
             padding = padding,
             scaffoldPadding = scaffoldPadding,
+            onOpenNewWindowApps = { onPush(RouteCaptionNewWindowApps) },
         )
 
         RouteCaptionButtons -> CaptionButtonsPage(
@@ -174,6 +174,19 @@ private fun DomainPage(
         )
 
         RouteAppMenu -> AppMenuPage(
+            uiState = uiState,
+            padding = padding,
+            scaffoldPadding = scaffoldPadding,
+        )
+
+        RouteFileManager -> FileManagerPage(
+            uiState = uiState,
+            padding = padding,
+            scaffoldPadding = scaffoldPadding,
+            onOpenMenuConfig = { onPush(RouteFileManagerMenu) },
+        )
+
+        RouteFileManagerMenu -> FileManagerMenuPage(
             uiState = uiState,
             padding = padding,
             scaffoldPadding = scaffoldPadding,

@@ -88,26 +88,104 @@ internal object UnifiedFloatingShadow {
     private val observations = WeakHashMap<View, Observation>()
     private val records = WeakHashMap<View, Record>()
     private val toolbarStates = WeakHashMap<View, ToolbarState>()
-    private val toolbarPositionProviders = WeakHashMap<Any, View>()
+
+    /** 已加入窗口、但还没量出尺寸的候选宿主；值只用 [UNRESOLVED] 占位。 */
+    private val pendingWindows = WeakHashMap<View, Any>()
     private val pending = java.util.Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val suppressed = java.util.Collections.newSetFromMap(WeakHashMap<View, Boolean>())
 
-    fun isToolbarPositionProvider(provider: Any?): Boolean {
-        if (provider?.javaClass?.name != "ja.a") return false
-        return runCatching {
-            val callbackField = provider.javaClass.declaredFields.first {
-                it.type.name == "md.b"
-            }.also { it.isAccessible = true }
-            val callback = callbackField.get(provider) ?: return@runCatching false
-            if (callback.javaClass.name != "fa.v2") return@runCatching false
-            callback.javaClass.declaredFields.first {
-                it.type == Int::class.javaPrimitiveType
-            }.also { it.isAccessible = true }.getInt(callback) == MAIN_TOOLBAR_PROVIDER_TAG
-        }.getOrDefault(false)
+    /**
+     * 新窗口的筛选入口：**不认输入法混淆名**。
+     *
+     * 输入法每次发版都会重排混淆类名，「按名字找类 + 按 tag 常量认对象」那套一更新就整块
+     * 失效，而阴影属于纯装饰，失效了也不会报错 —— 只会静默消失。这里改成两层与版本无关
+     * 的判据：
+     *
+     * 1. **窗口类型**：Compose Popup 固定用 `TYPE_APPLICATION_SUB_PANEL`，PopupWindow 用
+     *    `TYPE_APPLICATION_PANEL`；键盘本体是 `TYPE_INPUT_METHOD`（20xx），天然被排除。
+     * 2. **真实尺寸**：窗口第一次量出宽高时再按形状分流 —— 宽而扁的是候选条，接近悬浮
+     *    工具栏比例的才是工具栏。
+     *
+     * 判不出来的一律不碰：宁可少一层阴影，也不能给无关窗口画上去。尺寸与类名会进日志，
+     * 真出偏差时看日志就能补规则，而不是重新解包一次输入法。
+     */
+    fun considerWindow(host: View, kind: Kind? = null) {
+        if (observations.containsKey(host) || pendingWindows.containsKey(host)) return
+        if (kind == null) {
+            val type = hostWindowParams(host)?.type ?: return
+            if (type !in PANEL_WINDOW_TYPES) return
+        }
+        pendingWindows[host] = kind ?: UNRESOLVED
+        val listener = object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                v: View,
+                left: Int,
+                top: Int,
+                right: Int,
+                bottom: Int,
+                oldLeft: Int,
+                oldTop: Int,
+                oldRight: Int,
+                oldBottom: Int,
+            ) {
+                // Popup 刚加上窗口时宽高还是 0/负数，等第一次真正量出尺寸再判型。
+                if (v.width <= 0 || v.height <= 0) return
+                v.removeOnLayoutChangeListener(this)
+                pendingWindows.remove(v)
+                val resolved = if (kind == null) {
+                    classify(v)
+                } else if (matchesShape(v, kind)) {
+                    kind
+                } else {
+                    null
+                }
+                if (resolved == null) {
+                    L.i(
+                        "event=shadow_target_skipped w=${v.width} h=${v.height} " +
+                            "dp=${shapeOf(v)} type=${hostWindowParams(v)?.type} " +
+                            "class=${v.javaClass.name}",
+                    )
+                    return
+                }
+                L.i(
+                    "event=shadow_target_adopted kind=$resolved w=${v.width} h=${v.height} " +
+                        "dp=${shapeOf(v)} class=${v.javaClass.name}",
+                )
+                adopt(v, resolved)
+            }
+        }
+        host.addOnLayoutChangeListener(listener)
     }
 
-    fun observeToolbar(host: View, positionProvider: Any) {
-        toolbarPositionProviders[positionProvider] = host
+    fun observeCandidate(host: View) = considerWindow(host, Kind.CANDIDATE)
+
+    /** 候选条由 PopupWindow 显示，位置更新比 View 的 layout 更早也更准。 */
+    fun observeCandidate(popup: android.widget.PopupWindow) {
+        popup.contentView?.rootView?.let { observeCandidate(it) }
+    }
+
+    fun refreshCandidate(popup: android.widget.PopupWindow) {
+        popup.contentView?.rootView?.let(::refreshImmediately)
+    }
+
+    fun dismissCandidate(popup: android.widget.PopupWindow) {
+        popup.contentView?.rootView?.let(::hostDismissed)
+    }
+
+    /** `宽x高(dp)@宽高比`：判型全看这三个数，日志里一次带全，省得下次还要加探针。 */
+    private fun shapeOf(host: View): String {
+        val density = host.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+        val widthDp = host.width / density
+        val heightDp = host.height / density
+        val aspect = host.width.toFloat() / host.height.coerceAtLeast(1)
+        return "%.0fx%.0f@%.2f".format(widthDp, heightDp, aspect)
+    }
+
+    private fun adopt(host: View, kind: Kind) {
+        if (kind == Kind.CANDIDATE) {
+            observe(host, Kind.CANDIDATE)
+            return
+        }
         toolbarStates.getOrPut(host) {
             ToolbarState(
                 originalElevation = host.elevation,
@@ -123,51 +201,83 @@ internal object UnifiedFloatingShadow {
         prepareToolbarSurface(host)
     }
 
+    /** 只有悬浮工具栏和候选条这两种形状能从尺寸上区分开，其余窗口返回 null 放过。 */
+    private fun classify(host: View): Kind? {
+        if (matchesShape(host, Kind.TOOLBAR)) return Kind.TOOLBAR
+        if (matchesShape(host, Kind.CANDIDATE)) return Kind.CANDIDATE
+        return null
+    }
+
     /**
-     * 扩边后的 Popup 尺寸不能传给原定位器，否则靠近屏幕边缘时它会按阴影尺寸提前吸附。
-     * 定位计算仍使用原内容尺寸，最终只把 Popup Surface 的左上角外移 [padding]。
+     * 形状判据。两者互斥，只看宽高比例 —— 类名和 tag 每次发版都会变，尺寸比例不会：
+     *
+     * - 工具栏：接近键盘上那条拖拽条的比例（1.15~3.0），窄到全宽之间都可能；
+     * - 候选条：明显更扁（3.5 以上），高度不超过一行半字。
+     *
+     * 3.0~3.5 这段故意留空：判不准就不画，等真机日志给出实测尺寸再补。
      */
-    fun adjustToolbarContentSize(positionProvider: Any?, packedSize: Long): Long {
-        val host = positionProvider?.let(toolbarPositionProviders::get) ?: return packedSize
-        if (!ConfigLoader.snapshot().floatBarUnifiedShadow) return packedSize
-        val padding = toolbarStates[host]?.padding
-            ?.takeIf { it > 0 }
-            ?: shadowPadding(host.resources.displayMetrics.density)
-        val width = ((packedSize shr 32).toInt() - padding * 2).coerceAtLeast(1)
-        val height = (packedSize.toInt() - padding * 2).coerceAtLeast(1)
-        return (width.toLong() shl 32) or (height.toLong() and 0xffffffffL)
+    private fun matchesShape(host: View, kind: Kind): Boolean {
+        val dm = host.resources.displayMetrics
+        val density = dm.density.takeIf { it > 0f } ?: return false
+        val widthDp = host.width / density
+        val heightDp = host.height / density
+        val aspect = host.width.toFloat() / host.height.coerceAtLeast(1)
+        return when (kind) {
+            Kind.TOOLBAR -> looksLikeFloatingToolbar(host, host.width, host.height) &&
+                aspect <= TOOLBAR_MAX_ASPECT
+            Kind.CANDIDATE -> heightDp <= CANDIDATE_MAX_HEIGHT_DP &&
+                widthDp >= CANDIDATE_MIN_WIDTH_DP &&
+                aspect >= CANDIDATE_MIN_ASPECT
+        }
     }
 
-    fun adjustToolbarPosition(positionProvider: Any?, packedPosition: Long): Long {
-        if (positionProvider == null) return packedPosition
-        val host = toolbarPositionProviders[positionProvider] ?: return packedPosition
-        if (!ConfigLoader.snapshot().floatBarUnifiedShadow) return packedPosition
-        val density = host.resources.displayMetrics.density
-        val padding = shadowPadding(density)
-        val x = (packedPosition shr 32).toInt() - padding
-        val y = packedPosition.toInt() - padding
-        return (x.toLong() shl 32) or (y.toLong() and 0xffffffffL)
-    }
-
-    /** WindowManagerImpl.updateViewLayout 的入参原地修正；不额外触发第二次 relayout。 */
-    fun prepareToolbarLayoutParams(host: View?, rawParams: Any?) {
-        val view = host ?: return
-        val state = toolbarStates[view] ?: return
-        val params = rawParams as? WindowManager.LayoutParams ?: return
+    /**
+     * 提交给 WMS 之前把 Popup 的窗口框按阴影边距撑开，并把左上角外移同样的距离。
+     *
+     * 窗口框变大、左上角外移，内容在屏幕上的位置就不变，多出来的那圈正好给阴影用。
+     * 返回的恢复动作必须在 `proceed()` 之后立刻执行：输入法复用它自己那份
+     * LayoutParams 对象，位移留在对象上会让下一次没有重算坐标的更新累计漂移。
+     */
+    fun applyToolbarLayoutParams(host: View?, rawParams: Any?): (() -> Unit)? {
+        val view = host ?: return null
+        val state = toolbarStates[view] ?: return null
+        val params = rawParams as? WindowManager.LayoutParams ?: return null
         if (!ConfigLoader.snapshot().floatBarUnifiedShadow) {
             restoreToolbarSurface(view, state)
-            return
+            return null
         }
         prepareToolbarSurface(view)
-        val group = view as? android.view.ViewGroup ?: return
-        val child = group.getChildAt(0) ?: return
-        if (child.measuredWidth <= 0 || child.measuredHeight <= 0) return
+        val group = view as? android.view.ViewGroup ?: return null
+        val child = group.getChildAt(0) ?: return null
+        if (child.measuredWidth <= 0 || child.measuredHeight <= 0) return null
+        val padding = shadowPadding(view.resources.displayMetrics.density)
+        state.padding = padding
+        val oldWidth = params.width
+        val oldHeight = params.height
+        val oldX = params.x
+        val oldY = params.y
         params.width = child.measuredWidth + view.paddingLeft + view.paddingRight
         params.height = child.measuredHeight + view.paddingTop + view.paddingBottom
-        state.padding = shadowPadding(view.resources.displayMetrics.density)
+        val absolute = Gravity.getAbsoluteGravity(params.gravity, view.layoutDirection)
+        val dx = if (absolute and Gravity.HORIZONTAL_GRAVITY_MASK == Gravity.RIGHT) {
+            padding
+        } else {
+            -padding
+        }
+        val dy = if (params.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.BOTTOM) {
+            padding
+        } else {
+            -padding
+        }
+        params.x = oldX + dx
+        params.y = oldY + dy
+        return {
+            params.width = oldWidth
+            params.height = oldHeight
+            params.x = oldX
+            params.y = oldY
+        }
     }
-
-    fun observeCandidate(host: View) = observe(host, Kind.CANDIDATE)
 
     fun refresh(host: View) {
         if (observations.containsKey(host)) schedule(host)
@@ -775,8 +885,29 @@ internal object UnifiedFloatingShadow {
     private const val SHADOW_BLUR_DP = 14f
     private const val SHADOW_DY_DP = 4f
     private const val SHADOW_COLOR = 0x191A1A1A
-    private const val MAIN_TOOLBAR_PROVIDER_TAG = 12
     private const val TOUCHABLE_INSETS_REGION = 3
+
+    /** 候选条判型上限：再高就不像"一行候选"了（emoji 面板这类整块面板会被排除）。 */
+    private const val CANDIDATE_MAX_HEIGHT_DP = 110f
+
+    /** 候选条判型下限：再窄就不像候选条了（小菜单、提示气泡会被排除）。 */
+    private const val CANDIDATE_MIN_WIDTH_DP = 160f
+
+    /** 候选条至少这么扁（宽 / 高）；工具栏在这条线上方，见 [TOOLBAR_MAX_ASPECT]。 */
+    private const val CANDIDATE_MIN_ASPECT = 3.5f
+
+    /** 工具栏宽高比上限；更扁的就该走候选条判据，两条规则因此互斥。 */
+    private const val TOOLBAR_MAX_ASPECT = 3.0f
+
+    /**
+     * 面板类窗口：`TYPE_APPLICATION_PANEL`(1000) 到 `TYPE_APPLICATION_ATTACHED_DIALOG`(1003)。
+     *
+     * Compose Popup 固定用 1002（SUB_PANEL），PopupWindow 默认 1000；键盘本体是 20xx 一带的
+     * `TYPE_INPUT_METHOD`，不在这个区间里，所以这个判断不会碰到键盘窗口。
+     */
+    private val PANEL_WINDOW_TYPES = 1000..1003
+
+    private val UNRESOLVED = Any()
 
     private fun shadowPadding(density: Float): Int =
         ceil((SHADOW_BLUR_DP + abs(SHADOW_DY_DP)) * density).toInt()

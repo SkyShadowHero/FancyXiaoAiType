@@ -76,6 +76,10 @@ public final class HookPrefs {
     private static volatile float appMenuTextSp = PrefKeys.APPMENU_TEXT_DEFAULT;
     private static volatile float appMenuPaddingHDp = PrefKeys.APPMENU_PADDING_H_DEFAULT;
     private static volatile float appMenuPaddingVDp = PrefKeys.APPMENU_PADDING_V_DEFAULT;
+    /** 文件管理器（com.android.fileexplorer）键鼠适配总开关。 */
+    private static volatile boolean fileManagerEnabled = PrefKeys.FILEMGR_ENABLED_DEFAULT;
+    /** 右键菜单显示的操作（逗号分隔）。 */
+    private static volatile String fileManagerMenuItems = PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT;
     /** 随手写总开关（system_server 与 com.xiaomi.type 两个进程都读）。 */
     private static volatile boolean stylusEnabled = false;
     /** 应用侧编辑器兼容兜底白名单；默认只保留原先单独适配的小米便签。 */
@@ -255,6 +259,23 @@ public final class HookPrefs {
         try {
             appMenuPaddingVDp = p.getFloat(
                     PrefKeys.APPMENU_PADDING_V_DP, PrefKeys.APPMENU_PADDING_V_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            fileManagerEnabled = p.getBoolean(
+                    PrefKeys.FILEMGR_ENABLED, PrefKeys.FILEMGR_ENABLED_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            String stored = p.getString(
+                    PrefKeys.FILEMGR_MENU_ITEMS, PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT);
+            // 不再做「历史默认值 → 新默认值」的迁移：
+            // 用户把某一组 key 全打开时，拼出来的字符串可能正好等于当年那几套默认值，
+            // 迁移逻辑会把它当成「老用户升级」，直接把菜单重置回默认的 5 项
+            // （表现就是「10 项全开会只剩 5 项」）。存的是什么就用什么。
+            fileManagerMenuItems = (stored == null || stored.isEmpty())
+                    ? PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT
+                    : stored;
         } catch (Throwable ignored) {
         }
         try {
@@ -600,4 +621,17 @@ public final class HookPrefs {
     public static float appMenuPaddingVDp() {
         return appMenuPaddingVDp;
     }
+
+    // ---- 小米文件管理器键鼠适配（文件管理器进程侧） ----
+
+    public static boolean fileManagerEnabled() {
+        return fileManagerEnabled;
+    }
+
+    /** 右键菜单显示的操作（逗号分隔）。 */
+    public static String fileManagerMenuItems() {
+        return fileManagerMenuItems;
+    }
+
+
 }

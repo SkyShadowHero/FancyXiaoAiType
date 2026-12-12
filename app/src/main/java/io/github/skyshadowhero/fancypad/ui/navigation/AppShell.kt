@@ -564,22 +564,12 @@ private fun NavPages(
                         uiState = uiState,
                         padding = padding,
                         scaffoldPadding = LocalPageScaffoldPadding.current,
-                        onOpenNewWindowApps = { onPush(RouteCaptionNewWindowApps) },
                     )
                 }
             }
             entry<RouteCredits>(swipeDismiss = NavSwipeDirection.LeftToRight) {
                 PageSurface(route = RouteCredits, scaffoldPadding = pagePadding) {
                     CreditsPage(
-                        padding = padding,
-                        scaffoldPadding = LocalPageScaffoldPadding.current,
-                    )
-                }
-            }
-            entry<RouteCaptionNewWindowApps>(swipeDismiss = NavSwipeDirection.LeftToRight) {
-                PageSurface(route = RouteCaptionNewWindowApps, scaffoldPadding = pagePadding) {
-                    CaptionAppListPage(
-                        uiState = uiState,
                         padding = padding,
                         scaffoldPadding = LocalPageScaffoldPadding.current,
                     )
@@ -667,6 +657,7 @@ private fun NavPages(
                         uiState = uiState,
                         padding = padding,
                         scaffoldPadding = LocalPageScaffoldPadding.current,
+                        onOpenNewWindowApps = { onPush(RouteCaptionNewWindowApps) },
                     )
                 }
             }
@@ -679,12 +670,40 @@ private fun NavPages(
                     )
                 }
             }
+            entry<RouteCaptionNewWindowApps>(swipeDismiss = NavSwipeDirection.LeftToRight) {
+                PageSurface(route = RouteCaptionNewWindowApps, scaffoldPadding = pagePadding) {
+                    CaptionAppListPage(
+                        uiState = uiState,
+                        padding = padding,
+                        scaffoldPadding = LocalPageScaffoldPadding.current,
+                    )
+                }
+            }
             entry<RouteAppMenu>(swipeDismiss = NavSwipeDirection.LeftToRight) {
                 PageSurface(route = RouteAppMenu, scaffoldPadding = pagePadding) {
                     AppMenuPage(
                         uiState = uiState,
                         padding = padding,
                         scaffoldPadding = LocalPageScaffoldPadding.current,
+                    )
+                }
+            }
+            entry<RouteFileManagerMenu>(swipeDismiss = NavSwipeDirection.LeftToRight) {
+                PageSurface(route = RouteFileManagerMenu, scaffoldPadding = pagePadding) {
+                    FileManagerMenuPage(
+                        uiState = uiState,
+                        padding = padding,
+                        scaffoldPadding = LocalPageScaffoldPadding.current,
+                    )
+                }
+            }
+            entry<RouteFileManager>(swipeDismiss = NavSwipeDirection.LeftToRight) {
+                PageSurface(route = RouteFileManager, scaffoldPadding = pagePadding) {
+                    FileManagerPage(
+                        uiState = uiState,
+                        padding = padding,
+                        scaffoldPadding = LocalPageScaffoldPadding.current,
+                        onOpenMenuConfig = { onPush(RouteFileManagerMenu) },
                     )
                 }
             }

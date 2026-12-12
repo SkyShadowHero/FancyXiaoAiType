@@ -150,6 +150,10 @@ class AppUiState {
     var appMenuPaddingHDp by mutableStateOf(PrefKeys.APPMENU_PADDING_H_DEFAULT)
     var appMenuPaddingVDp by mutableStateOf(PrefKeys.APPMENU_PADDING_V_DEFAULT)
 
+    // ---- 文件管理器键鼠（作用域 com.android.fileexplorer，全部默认关闭）----
+    var fileMgrEnabled by mutableStateOf(PrefKeys.FILEMGR_ENABLED_DEFAULT)
+    var fileMgrMenuItems by mutableStateOf(PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT)
+
     // ---- 随手写（触控笔手写，作用域 com.xiaomi.type）----
     // 「随手写」= AOSP Android 14+ 的触控笔手写：笔直接在输入框上写字、笔迹转文字上屏，
     // 跟输入法里那个「手写键盘」不是一件事。小爱缺这条线的原因很具体：它的
@@ -495,6 +499,14 @@ private fun loadConfigInto(uiState: AppUiState) {
     // ---- 右键菜单（默认关闭）----
     uiState.appMenuEnabled = p.runCatching { getBoolean(PrefKeys.APPMENU_ENABLED, false) }
         .getOrDefault(false)
+
+    // ---- 文件管理器键鼠（默认全关）----
+    uiState.fileMgrEnabled = p.runCatching {
+        getBoolean(PrefKeys.FILEMGR_ENABLED, PrefKeys.FILEMGR_ENABLED_DEFAULT)
+    }.getOrDefault(PrefKeys.FILEMGR_ENABLED_DEFAULT)
+    uiState.fileMgrMenuItems = p.runCatching {
+        getString(PrefKeys.FILEMGR_MENU_ITEMS, PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT)
+    }.getOrNull().orEmpty().ifEmpty { PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT }
     uiState.appMenuWebviewEnabled = p.runCatching {
         getBoolean(PrefKeys.APPMENU_WEBVIEW_ENABLED, false)
     }.getOrDefault(false)

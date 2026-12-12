@@ -5,6 +5,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Edit
 import top.yukonga.miuix.kmp.icon.extended.GridView
 import top.yukonga.miuix.kmp.icon.extended.Home
+import top.yukonga.miuix.kmp.icon.extended.Folder
 import top.yukonga.miuix.kmp.icon.extended.Import
 import top.yukonga.miuix.kmp.icon.extended.Info
 import top.yukonga.miuix.kmp.icon.extended.Layers
@@ -81,6 +82,17 @@ data object RouteCaptionButtons : NavKey
 data object RouteCaptionNewWindowApps : NavKey
 
 data object RouteAppMenu : NavKey
+
+/**
+ * 文件管理器键鼠（二级页）。
+ *
+ * 作用域 = 小米文件管理器自身（`com.android.fileexplorer`）。开关默认**全关**：
+ * 这一域会改变宿主列表的鼠标/键盘交互，必须由用户逐项打开。
+ */
+data object RouteFileManager : NavKey
+
+/** 文件管理器 · 「右键菜单内容」三级页。 */
+data object RouteFileManagerMenu : NavKey
 
 /** 主题设置：明暗模式与莫奈配色。从「信息」页进入。 */
 data object RouteTheme : NavKey
@@ -171,6 +183,13 @@ enum class AppScope(
         requiredScope = emptyList(),
         icon = MiuixIcons.ListView,
     ),
+    FileManager(
+        label = "文件管理器",
+        pkg = "com.android.fileexplorer",
+        pages = listOf(RouteFileManager),
+        requiredScope = listOf("com.android.fileexplorer"),
+        icon = MiuixIcons.Folder,
+    ),
     ;
 
     /** 缺哪些作用域包（空 = 齐了）。[present] 来自 LSPosed 的当前作用域。 */
@@ -206,6 +225,8 @@ fun NavKey.title(): String = when (this) {
     RouteCaptionButtons -> "按钮"
     RouteCaptionNewWindowApps -> "新窗口应用"
     RouteAppMenu -> "右键菜单"
+    RouteFileManager -> "文件管理器"
+    RouteFileManagerMenu -> "右键菜单内容"
     RouteTheme -> "主题设置"
     RouteCredits -> "致谢"
     is RouteDomain -> scope.label
@@ -225,6 +246,7 @@ fun NavKey.icon(): ImageVector = when (this) {
     RouteCaptionButtons -> MiuixIcons.GridView
     RouteCaptionNewWindowApps -> MiuixIcons.ListView
     RouteAppMenu -> MiuixIcons.ListView
+    RouteFileManager -> MiuixIcons.ListView
     RouteTheme -> MiuixIcons.Settings
     RouteCredits -> MiuixIcons.Info
     else -> MiuixIcons.Info

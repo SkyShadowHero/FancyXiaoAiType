@@ -137,7 +137,7 @@ fun CaptionAppListPage(
         SmallTitle(
             text = buildString {
                 append(if (isWhitelist) "白名单" else "黑名单")
-                append(" · 已选 ${selected.size} / ${catalog.size} 个应用（下拉可刷新）")
+                append(" · 已选 ${selected.size} / ${catalog.size} 个应用")
             },
         )
 

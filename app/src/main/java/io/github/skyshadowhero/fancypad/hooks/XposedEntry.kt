@@ -40,6 +40,9 @@ class XposedEntry : XposedModule() {
         /** 模块自己的包名：设置界面没有右键菜单，不需要装那一域。 */
         const val MODULE_PACKAGE = "io.github.skyshadowhero.fancypad"
 
+        /** 小米文件管理器：键鼠适配域（见 [FileManagerHooks]）。 */
+        const val FILE_MANAGER_PACKAGE = "com.android.fileexplorer"
+
         /** 每个功能域的安装最多试几次。 */
         const val INSTALL_MAX_ATTEMPTS = 3
 
@@ -120,6 +123,15 @@ class XposedEntry : XposedModule() {
 
     /** 随手写 · 普通应用侧（只放行已有活动 InputConnection 的安全编辑器）。 */
     private val stylusAppHooks by lazy { StylusAppHooks(this) }
+
+    /**
+     * 文件管理器键鼠适配（**只有** `com.android.fileexplorer` 一个进程）。
+     *
+     * 与右键菜单那种「用户自加作用的普通应用」分开：这里要动的是宿主自己的
+     * `RecyclerView.onTouchEvent` / 列表绘制 / `Activity.dispatchKeyEvent`，
+     * 只对已知的这个 UI 结构成立，绝不能顺手套到别的应用上。
+     */
+    private val fileManagerHooks by lazy { FileManagerHooks(this) }
 
     @Volatile
     private var processName: String? = null
@@ -261,6 +273,19 @@ class XposedEntry : XposedModule() {
                 L.i("event=package_ready package=$pkg process=$processName")
                 HookPrefs.bind(this)
                 installWithRetry("security_stylus") { stylusSystemHooks.installForSecurityCenter(cl) }
+            }
+
+            /**
+             * 小米文件管理器（HyperOS 4 平板版）：键鼠适配。
+             *
+             * 单列一个分支而不是并进下面的「普通应用」：那一支会挂框架全局方法
+             * （`PopupWindow.showAsDropDown` / `AbsListView.setSelector`），
+             * 文件管理器这边只挂它自己会走到的三个入口，别互相牵连。
+             */
+            FILE_MANAGER_PACKAGE -> {
+                L.i("event=package_ready package=$pkg process=$processName")
+                HookPrefs.bind(this)
+                installWithRetry("filemgr") { fileManagerHooks.install(cl) }
             }
 
             /**
@@ -495,166 +520,140 @@ class XposedEntry : XposedModule() {
         return ok
     }
 
-    /** 把两处 Popup 宿主交给 [UnifiedFloatingShadow]，位置/尺寸变化后同步伴随阴影。 */
+    /**
+     * 悬浮阴影的窗口接线。
+     *
+     * 全部挂在**框架 API** 上：`WindowManagerImpl.addView` / `updateViewLayout` 与
+     * `PopupWindow.show* / update / dismiss`。不再 `loadClass` 输入法的混淆类 —— 那些名字
+     * 每次发版都会整体重排，按名字接的线一更新就静默断掉（0.2.1571 丢阴影就是这么来的，
+     * 而且不报错、只有 `hook_failed` 一条日志）。
+     *
+     * 哪个窗口该画、算工具栏还是候选条，由 [UnifiedFloatingShadow.considerWindow] 在窗口
+     * 量出真实尺寸后按形状判断；判不出来就不碰。
+     */
     private fun hookUnifiedFloatingShadows(cl: ClassLoader): Int {
         var ok = 0
 
+        // 1) 新窗口：键盘本体是 TYPE_INPUT_METHOD，会被类型过滤掉；面板/子面板才会留下。
         try {
-            val popupLayout = cl.loadClass("w2.p")
-            val ctor = popupLayout.declaredConstructors.firstOrNull { it.parameterCount == 7 }
-                ?: error("PopupLayout constructor missing")
-            ctor.isAccessible = true
-            hook(ctor)
-                .setId("floating_unified_shadow_popup_host")
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val result = chain.proceed()
-                    val host = chain.thisObject as? View
-                    val provider = chain.getArg(5)
-                    if (host != null && provider != null) {
-                        // ★ 临时探针：输入法 0.2.1571 把定位器与 PopupLayout 的类名全部重排，
-                        //   旧的 tag 判定（ja.a + md.b + fa.v2 == 12）已完全失效。这里把每次
-                        //   浮窗创建的宿主/定位器/首个子 View 都打出来，用来重新确定筛选条件。
-                        //   确认新类名后删除这台探针。
-                        val firstChild = (host as? android.view.ViewGroup)
-                            ?.let { if (it.childCount > 0) it.getChildAt(0)?.javaClass?.name else null }
-                        L.i(
-                            "event=unified_shadow_popup_probe host=${host.javaClass.name} " +
-                                "provider=${provider.javaClass.name} child=$firstChild",
-                        )
-                    }
-                    if (host != null && provider != null &&
-                        UnifiedFloatingShadow.isToolbarPositionProvider(provider)
-                    ) {
-                        UnifiedFloatingShadow.observeToolbar(host, provider)
-                    }
-                    result
-                }
-            ok++
-
-            // 定位器仍按原内容尺寸计算，再把扩边 Surface 左上移一个阴影 padding；
-            // 内容位置不变，阴影和内容由同一 SurfaceControl 同帧移动。
-            val providerClass = cl.loadClass("ja.a")
-            val calculatePosition = providerClass.declaredMethods.first {
-                it.returnType == Long::class.javaPrimitiveType && it.parameterCount == 4
+            val wmImpl = Class.forName("android.view.WindowManagerImpl")
+            val addView = wmImpl.declaredMethods.first {
+                it.name == "addView" && it.parameterCount == 2 &&
+                    View::class.java.isAssignableFrom(it.parameterTypes[0])
             }.also { it.isAccessible = true }
-            hook(calculatePosition)
-                .setId("floating_unified_shadow_toolbar_position")
+            hook(addView)
+                .setId("floating_shadow_window_added")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
-                    val provider = chain.thisObject
-                    if (!UnifiedFloatingShadow.isToolbarPositionProvider(provider)) {
-                        return@intercept chain.proceed()
-                    }
-                    val args = chain.args.toTypedArray()
-                    val packedSize = args[3] as? Long
-                    if (packedSize != null) {
-                        args[3] = UnifiedFloatingShadow.adjustToolbarContentSize(provider, packedSize)
-                    }
-                    val result = chain.proceed(args) as? Long ?: return@intercept 0L
-                    UnifiedFloatingShadow.adjustToolbarPosition(provider, result)
+                    val added = chain.getArg(0) as? View
+                    if (added != null) UnifiedFloatingShadow.considerWindow(added)
+                    chain.proceed()
                 }
             ok++
+        } catch (t: Throwable) {
+            L.e("event=hook_failed target=floating_shadow_window_added", t)
+        }
 
-            // w2.p 每次 layout 都会把 Window 宽高重写成 child 尺寸；在真正提交给 WMS
-            // 之前原地加回宿主 padding，避免先错误 relayout 再补一次造成拖动掉帧。
+        // 2) 工具栏窗口框：提交给 WMS 前撑开阴影边距并外移左上角，proceed 之后立刻还原。
+        try {
             val wmImpl = Class.forName("android.view.WindowManagerImpl")
             val updateViewLayout = wmImpl.declaredMethods.first {
                 it.name == "updateViewLayout" && it.parameterCount == 2 &&
                     View::class.java.isAssignableFrom(it.parameterTypes[0])
             }.also { it.isAccessible = true }
             hook(updateViewLayout)
-                .setId("floating_unified_shadow_toolbar_layout_params")
+                .setId("floating_shadow_toolbar_layout")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
-                    UnifiedFloatingShadow.prepareToolbarLayoutParams(
+                    val restore = UnifiedFloatingShadow.applyToolbarLayoutParams(
                         chain.getArg(0) as? View,
                         chain.getArg(1),
                     )
-                    chain.proceed()
-                }
-            ok++
-        } catch (t: Throwable) {
-            L.e("event=hook_failed target=floating_unified_shadow_popup_host", t)
-        }
-
-        // 候选窗口用传统 PopupWindow（mb.c）；d=显示，e=位置更新。
-        // ★ 0.2.1571 起 mb.c 已变成协程类（sd.c 子类），这里必然失败；改成探针定位新宿主，
-        //   见下面的 unified_shadow_window_probe。确认新类名后把这两段一起收拢。
-        try {
-            val candidateHost = cl.loadClass("mb.c")
-            val show = candidateHost.getDeclaredMethod("d").also { it.isAccessible = true }
-            val root = candidateHost.getDeclaredMethod("b").also { it.isAccessible = true }
-            hook(show)
-                .setId("floating_unified_shadow_candidate_host")
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val result = chain.proceed()
-                    runCatching { root.invoke(chain.thisObject) as? View }
-                        .getOrNull()
-                        ?.let(UnifiedFloatingShadow::observeCandidate)
-                    result
-                }
-            ok++
-
-            candidateHost.declaredMethods.firstOrNull { it.name == "e" && it.parameterCount == 0 }
-                ?.also { it.isAccessible = true }
-                ?.let { update ->
-                    hook(update)
-                        .setId("floating_unified_shadow_candidate_position")
-                        .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                        .intercept { chain ->
-                            val result = chain.proceed()
-                            runCatching { root.invoke(chain.thisObject) as? View }
-                                .getOrNull()
-                                ?.let(UnifiedFloatingShadow::refreshImmediately)
-                            result
+                    if (restore == null) {
+                        chain.proceed()
+                    } else {
+                        try {
+                            chain.proceed()
+                        } finally {
+                            restore()
                         }
-                    ok++
-                }
-
-            val dismiss = android.widget.PopupWindow::class.java.getDeclaredMethod("dismiss")
-                .also { it.isAccessible = true }
-            hook(dismiss)
-                .setId("floating_unified_shadow_candidate_dismiss")
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val popup = chain.thisObject as? android.widget.PopupWindow
-                    popup?.contentView?.rootView?.let(UnifiedFloatingShadow::hostDismissed)
-                    chain.proceed()
-                }
-            ok++
-        } catch (t: Throwable) {
-            L.e("event=hook_failed target=floating_unified_shadow_candidate_host", t)
-        }
-
-        // ★ 临时探针：把每个真正显示出来的 PopupWindow 的实例类名与内容 View 打出来，
-        //   用于重新定位"悬浮候选条"宿主（旧 mb.c 已失效）。确认后删除本段。
-        try {
-            val showAt = android.widget.PopupWindow::class.java.getDeclaredMethod(
-                "showAtLocation",
-                View::class.java,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-            ).also { it.isAccessible = true }
-            hook(showAt)
-                .setId("unified_shadow_window_probe_show")
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    (chain.thisObject as? android.widget.PopupWindow)?.let { pw ->
-                        L.i(
-                            "event=unified_shadow_window_probe api=showAtLocation " +
-                                "class=${pw.javaClass.name} content=${pw.contentView?.javaClass?.name}",
-                        )
                     }
-                    chain.proceed()
                 }
             ok++
         } catch (t: Throwable) {
-            L.w("event=hook_failed target=unified_shadow_window_probe_show msg=${t.message}")
+            L.e("event=hook_failed target=floating_shadow_toolbar_layout", t)
         }
 
+        // 3) 候选条是传统 PopupWindow：显示 / 位置更新 / 关闭三个框架方法就够兜住生命周期。
+        ok += hookCandidatePopupWindows()
+
+        return ok
+    }
+
+    /** `PopupWindow` 上的三条框架方法；缺哪个就跳过哪个，不影响剩下的。 */
+    private fun hookCandidatePopupWindows(): Int {
+        var ok = 0
+        val popup = android.widget.PopupWindow::class.java
+        val int = Int::class.javaPrimitiveType ?: return 0
+        val showSignatures = listOf(
+            arrayOf<Class<*>>(View::class.java, int, int, int),
+            arrayOf<Class<*>>(View::class.java, int, int),
+        )
+        for (signature in showSignatures) {
+            val method = runCatching {
+                popup.getDeclaredMethod(
+                    if (signature.size == 4) "showAtLocation" else "showAsDropDown",
+                    *signature,
+                ).also { it.isAccessible = true }
+            }.getOrNull() ?: continue
+            runCatching {
+                hook(method)
+                    .setId("floating_shadow_candidate_show")
+                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        (chain.thisObject as? android.widget.PopupWindow)
+                            ?.let(UnifiedFloatingShadow::observeCandidate)
+                        result
+                    }
+            }.onSuccess { ok++ }.onFailure {
+                L.w("event=hook_failed target=floating_shadow_candidate_show msg=${it.message}")
+            }
+        }
+        runCatching {
+            popup.getDeclaredMethod("update", int, int, int, int)
+                .also { it.isAccessible = true }
+        }.getOrNull()?.let { method ->
+            runCatching {
+                hook(method)
+                    .setId("floating_shadow_candidate_update")
+                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        (chain.thisObject as? android.widget.PopupWindow)
+                            ?.let(UnifiedFloatingShadow::refreshCandidate)
+                        result
+                    }
+            }.onSuccess { ok++ }.onFailure {
+                L.w("event=hook_failed target=floating_shadow_candidate_update msg=${it.message}")
+            }
+        }
+        runCatching {
+            popup.getDeclaredMethod("dismiss").also { it.isAccessible = true }
+        }.getOrNull()?.let { method ->
+            runCatching {
+                hook(method)
+                    .setId("floating_shadow_candidate_dismiss")
+                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                    .intercept { chain ->
+                        (chain.thisObject as? android.widget.PopupWindow)
+                            ?.let(UnifiedFloatingShadow::dismissCandidate)
+                        chain.proceed()
+                    }
+            }.onSuccess { ok++ }.onFailure {
+                L.w("event=hook_failed target=floating_shadow_candidate_dismiss msg=${it.message}")
+            }
+        }
         return ok
     }
 
