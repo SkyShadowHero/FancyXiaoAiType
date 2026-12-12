@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.github.skyshadowhero.fancypad.PrefKeys
 import io.github.skyshadowhero.fancypad.R
+import io.github.skyshadowhero.fancypad.hooks.CaptionButtons
 import kotlin.math.roundToInt
 import io.github.skyshadowhero.fancypad.ui.ds.*
 
@@ -74,9 +75,6 @@ private val FRAMEWORK_MENU_BUTTONS = listOf(
 private val ALL_MENU_BUTTONS = FRAMEWORK_MENU_BUTTONS + MenuButton(
     PrefKeys.CB_FORCE_CLOSE, "强制关闭", "强关", R.drawable.cap_btn_close,
 )
-
-private fun splitPref(spec: String): List<String> =
-    spec.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
 /** 「关闭小窗」按钮是否启用 —— 「× 改成 −」依赖它。 */
 private fun closeButtonEnabled(hidden: List<String>) = PrefKeys.CB_CLOSE !in hidden
@@ -157,7 +155,7 @@ fun CaptionFeaturesPage(
     padding: PaddingValues,
     scaffoldPadding: PaddingValues,
 ) {
-    val hidden = splitPref(uiState.captionButtonHidden)
+    val hidden = CaptionButtons.parseKeys(uiState.captionButtonHidden)
     val closeOn = closeButtonEnabled(hidden)
     val newWindowOn = newWindowButtonEnabled(hidden)
 
@@ -249,7 +247,7 @@ fun CaptionButtonsPage(
     padding: PaddingValues,
     scaffoldPadding: PaddingValues,
 ) {
-    val hidden = splitPref(uiState.captionButtonHidden)
+    val hidden = CaptionButtons.parseKeys(uiState.captionButtonHidden)
 
     fun setHidden(buttonKey: String, hide: Boolean) {
         val next = hidden.toMutableList()
@@ -270,10 +268,10 @@ fun CaptionButtonsPage(
     }
 
     // 完整顺序（含被隐藏的按钮）—— 隐藏按钮的位次要留着，重新启用时还在原处
-    val storedOrder = splitPref(uiState.captionButtonOrder)
-    val fullOrder = storedOrder.filter { buttonKey ->
-        ALL_MENU_BUTTONS.any { it.key == buttonKey }
-    } + ALL_MENU_BUTTONS.map { it.key }.filter { it !in storedOrder }
+    val fullOrder = CaptionButtons.normalizeOrder(
+        uiState.captionButtonOrder,
+        ALL_MENU_BUTTONS.map { it.key },
+    )
 
     // 顺序条上只列「启用的」按钮：被开关关掉的、以及没打开的红色强制关闭，都不出现
     val visibleOrder = fullOrder
@@ -352,7 +350,7 @@ fun CaptionButtonsPage(
                 ) {
                     TextButton(
                         text = "恢复默认顺序",
-                        onClick = { saveOrder(splitPref(PrefKeys.CAPTION_BUTTON_DEFAULT_ORDER)) },
+                        onClick = { saveOrder(CaptionButtons.parseKeys(PrefKeys.CAPTION_BUTTON_DEFAULT_ORDER)) },
                     )
                 }
             }

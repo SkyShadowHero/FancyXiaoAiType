@@ -313,6 +313,17 @@ public final class CaptionHooks {
         return true;
     }
 
+    /**
+     * 热重载：旧 Hook 句柄已由框架摘掉，放掉幂等位让新代码重新挂一遍。
+     *
+     * <p>不清这个标记时，{@link #install} 会因 {@code installed=true} 直接早退，
+     * 表现就是热重载后小窗控制器整个失效，直到 SystemUI 进程重启。
+     * 缓存的图标 id / id→key 表由 install 重新解析覆盖，无需在这里清空。
+     */
+    public synchronized void resetInstalled() {
+        installed.set(false);
+    }
+
     // ------------------------------------------------------------------ 1) × → −
 
     private void installCloseIconHook(ClassLoader cl, final int closeIconId) {
@@ -641,7 +652,7 @@ public final class CaptionHooks {
                 + " hideCurrent=" + HookPrefs.captionHideCurrentState()
                 + " bar=" + dumpBar(bar.getParent() instanceof ViewGroup
                         ? (ViewGroup) bar.getParent() : bar));
-        List<String> hidden = splitKeys(HookPrefs.captionButtonHidden());
+        List<String> hidden = CaptionButtons.parseKeys(HookPrefs.captionButtonHidden());
         if (HookPrefs.captionHideCurrentState()) {
             int mode = readIntField(dot, "mWindowingMode");
             if (mode == WINDOWING_MODE_FREEFORM) {
@@ -658,7 +669,7 @@ public final class CaptionHooks {
                 }
             }
         }
-        final List<String> order = splitKeys(HookPrefs.captionButtonOrder());
+        final List<String> order = CaptionButtons.parseKeys(HookPrefs.captionButtonOrder());
         int count = bar.getChildCount();
         if (order.isEmpty() || count < 2) {
             return;
@@ -672,8 +683,8 @@ public final class CaptionHooks {
         }
         List<View> sorted = new ArrayList<>(children);
         sorted.sort((a, b) -> Integer.compare(
-                orderIndex(order, keyOf(a, idToKey)),
-                orderIndex(order, keyOf(b, idToKey))));
+                CaptionButtons.indexOfKey(order, keyOf(a, idToKey)),
+                CaptionButtons.indexOfKey(order, keyOf(b, idToKey))));
         boolean changed = false;
         for (int i = 0; i < count; i++) {
             if (sorted.get(i) != children.get(i)) {
@@ -705,29 +716,6 @@ public final class CaptionHooks {
             }
         }
         return idToKey.get(child.getId());
-    }
-
-    private static List<String> splitKeys(String spec) {
-        List<String> out = new ArrayList<>();
-        if (spec == null) {
-            return out;
-        }
-        for (String part : spec.split(",")) {
-            String key = part.trim();
-            if (!key.isEmpty()) {
-                out.add(key);
-            }
-        }
-        return out;
-    }
-
-    /** key 在顺序表里的下标；不在表里的排到最后。 */
-    private static int orderIndex(List<String> order, String key) {
-        if (key == null) {
-            return Integer.MAX_VALUE;
-        }
-        int index = order.indexOf(key);
-        return index < 0 ? Integer.MAX_VALUE : index;
     }
 
     /** 在框架挂完监听之后，把红色按钮追加到同一条 bar 里。 */

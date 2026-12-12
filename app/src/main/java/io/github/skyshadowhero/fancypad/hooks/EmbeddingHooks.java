@@ -96,6 +96,14 @@ public final class EmbeddingHooks {
         return ok > 0;
     }
 
+    /**
+     * 热重载：旧 Hook 句柄已由框架摘掉，放掉幂等位让新代码重新挂一遍。
+     * 与 {@code CaptionHooks.resetInstalled()} 同理：不清就会早退，功能到 SystemUI 重启前全失效。
+     */
+    public synchronized void resetInstalled() {
+        installed = false;
+    }
+
     private static boolean folmeDisabled() {
         return HookPrefs.embeddingEnabled() && HookPrefs.folmeDisabled();
     }

@@ -188,11 +188,12 @@ class PrefKeysContractTest {
     @Test
     fun captionButtonOrderContainsEveryKeyOnce() {
         val keys = PrefKeys.CAPTION_BUTTON_DEFAULT_ORDER.split(',')
-        val known = listOf(
+        val known = setOf(
             PrefKeys.CB_FULLSCREEN, PrefKeys.CB_CASTING, PrefKeys.CB_SPLIT_LEFT, PrefKeys.CB_SPLIT_RIGHT,
-            PrefKeys.CB_FREEFORM, PrefKeys.CB_NEW_WINDOW, PrefKeys.CB_CLOSE, PrefKeys.CB_FORCE_CLOSE,
+            PrefKeys.CB_FREEFORM, PrefKeys.CB_EXTEND_MODE, PrefKeys.CB_NEW_WINDOW, PrefKeys.CB_CLOSE,
+            PrefKeys.CB_FORCE_CLOSE,
         )
         assertTrue("默认顺序里有重复 key", keys.size == keys.distinct().size)
-        assertTrue("默认顺序漏了按钮：${known - keys.toSet()}", keys.toSet().containsAll(known))
+        assertEquals("默认顺序与按钮集合不一致", known, keys.toSet())
     }
 }

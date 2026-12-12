@@ -361,6 +361,10 @@ class XposedEntry : XposedModule() {
         appMenuHooks.resetInstalled()
         embeddingRatioHooks.resetInstalled()
         hyperViewScaleHooks.resetInstalled()
+        // SystemUI 两域同样要放守卫：热重载不重放 onPackageReady，
+        // 不 reset 的话 installWithRetry("sysui_*") 会直接早退。
+        embeddingHooks.resetInstalled()
+        captionHooks.resetInstalled()
         retryCounts.clear()
         // ★ 按**包名**分派，不能拿进程名当包名：
         //   system_server 的 packageName 是 android，processName 却是 system / system_server，
