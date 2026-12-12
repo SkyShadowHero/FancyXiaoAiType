@@ -249,6 +249,10 @@ class StylusToolbar {
         }
         val r = root ?: return
         updateForEditorInfo(editorInfo)
+        // 上一次退出时窗口正在关闭，键盘可见性是欠着的。这里先还回去再重新藏，
+        // 同一帧内完成 —— 若跳过，hideKeyboardContent 只会记录"当前可见"的子 View，
+        // 那些还欠着的就会永远停在 INVISIBLE，下次普通键盘就是一片空白。
+        restorePendingKeyboardContent()
         suppressKeyboardPopups = true
         hideKeyboardPopupWindows()
         // 悬浮键盘本体 / 悬浮候选条是独立 PopupWindow，decor 遍历不到，单独藏。
@@ -281,7 +285,10 @@ class StylusToolbar {
         L.i("event=stylus_toolbar_shown")
     }
 
-    fun hide(forceImeTouchable: Boolean = false) {
+    fun hide(
+        forceImeTouchable: Boolean = false,
+        restoreKeyboardContent: Boolean = true,
+    ) {
         repeatHandler.removeCallbacksAndMessages(null)
         repeating = false
         repeatStarted = false
@@ -302,15 +309,40 @@ class StylusToolbar {
             uninstallInsetsListener(r)
             runCatching { (r.parent as? ViewGroup)?.removeView(r) }
         }
-        restoreKeyboardContent()
+        if (restoreKeyboardContent) {
+            pendingKeyboardRestore = false
+            restoreKeyboardContent()
+        } else {
+            // 窗口正在被系统收走（onWindowHidden）：此刻把键盘子 View 置回 VISIBLE 并
+            // requestLayout，会在退出动画里画出一帧完整虚拟键盘。改成延迟到"下次真正显示"
+            // 之前再还回去（见 [restorePendingKeyboardContent]）。
+            pendingKeyboardRestore = hiddenChildren.isNotEmpty()
+        }
         suppressKeyboardPopups = false
         restoreKeyboardPopupWindows()
         restorePopupWindows()
         // 切回软键盘时必须明确清掉 NOT_TOUCHABLE；普通退出（例如连接实体键盘）则仍按
         // 进入前状态恢复，避免改变系统原本的窗口策略。
         restoreImeWindowTouchability(forceTouchable = forceImeTouchable)
+        if (restoreKeyboardContent) requestImeInsetsRefresh()
+        L.i("event=stylus_toolbar_hidden restore_keyboard=$restoreKeyboardContent")
+    }
+
+    /** 延迟恢复：上一次 [hide] 因窗口正在关闭而没还键盘可见性。 */
+    private var pendingKeyboardRestore = false
+
+    /**
+     * 把因"窗口正在关闭"而暂缓的键盘可见性还回去。
+     *
+     * 调用点必须是输入法窗口**重新显示之前**（`onStartInputView` 拦截器里），
+     * 这样恢复与随后的布局在同一帧完成，用户看不到中间态。
+     */
+    fun restorePendingKeyboardContent() {
+        if (!pendingKeyboardRestore) return
+        pendingKeyboardRestore = false
+        restoreKeyboardContent()
         requestImeInsetsRefresh()
-        L.i("event=stylus_toolbar_hidden")
+        L.i("event=stylus_keyboard_content_restored_deferred")
     }
 
     /** 换输入框 / 键盘重建之后重新藏一次（新挂上来的 View 是可见的）。 */

@@ -161,6 +161,42 @@ class StylusGestureCompetitionTest {
         assertFalse(StylusTextGate.hitsVisibleText(loop, line, closedSelection = false))
     }
 
+    @Test
+    fun finishingSessionTwiceEmitsSinglePerform() {
+        val competition = StylusGestureCompetition(sessionId = 8L)
+        val ticket = (competition.onStrokeFinished(true) as
+            StylusGestureCompetition.Effect.RecognizeGesture).ticket
+        competition.onRecognitionFinished(ticket, accepted = true)
+
+        assertEquals(
+            StylusGestureCompetition.Effect.TryPerform(ticket),
+            competition.finishSession(hasInk = true),
+        )
+        // 框架重复回调 / 看门狗与真实回调撞车时不能把手势再交出去一次。
+        assertEquals(
+            StylusGestureCompetition.Effect.None,
+            competition.finishSession(hasInk = true),
+        )
+        assertTrue(competition.beginPerform(ticket))
+    }
+
+    @Test
+    fun rejectedCandidateFinishIsIdempotent() {
+        val competition = StylusGestureCompetition(sessionId = 9L)
+        val ticket = (competition.onStrokeFinished(true) as
+            StylusGestureCompetition.Effect.RecognizeGesture).ticket
+        competition.onRecognitionFinished(ticket, accepted = false)
+
+        assertEquals(
+            StylusGestureCompetition.Effect.RecognizeText,
+            competition.finishSession(hasInk = true),
+        )
+        assertEquals(
+            StylusGestureCompetition.Effect.None,
+            competition.finishSession(hasInk = true),
+        )
+    }
+
     private fun readyCompetition(sessionId: Long): ReadyCompetition {
         val competition = StylusGestureCompetition(sessionId)
         val ticket = (competition.onStrokeFinished(true) as

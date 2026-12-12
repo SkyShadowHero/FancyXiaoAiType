@@ -511,6 +511,18 @@ class XposedEntry : XposedModule() {
                     val result = chain.proceed()
                     val host = chain.thisObject as? View
                     val provider = chain.getArg(5)
+                    if (host != null && provider != null) {
+                        // ★ 临时探针：输入法 0.2.1571 把定位器与 PopupLayout 的类名全部重排，
+                        //   旧的 tag 判定（ja.a + md.b + fa.v2 == 12）已完全失效。这里把每次
+                        //   浮窗创建的宿主/定位器/首个子 View 都打出来，用来重新确定筛选条件。
+                        //   确认新类名后删除这台探针。
+                        val firstChild = (host as? android.view.ViewGroup)
+                            ?.let { if (it.childCount > 0) it.getChildAt(0)?.javaClass?.name else null }
+                        L.i(
+                            "event=unified_shadow_popup_probe host=${host.javaClass.name} " +
+                                "provider=${provider.javaClass.name} child=$firstChild",
+                        )
+                    }
                     if (host != null && provider != null &&
                         UnifiedFloatingShadow.isToolbarPositionProvider(provider)
                     ) {
@@ -567,6 +579,8 @@ class XposedEntry : XposedModule() {
         }
 
         // 候选窗口用传统 PopupWindow（mb.c）；d=显示，e=位置更新。
+        // ★ 0.2.1571 起 mb.c 已变成协程类（sd.c 子类），这里必然失败；改成探针定位新宿主，
+        //   见下面的 unified_shadow_window_probe。确认新类名后把这两段一起收拢。
         try {
             val candidateHost = cl.loadClass("mb.c")
             val show = candidateHost.getDeclaredMethod("d").also { it.isAccessible = true }
@@ -612,6 +626,33 @@ class XposedEntry : XposedModule() {
             ok++
         } catch (t: Throwable) {
             L.e("event=hook_failed target=floating_unified_shadow_candidate_host", t)
+        }
+
+        // ★ 临时探针：把每个真正显示出来的 PopupWindow 的实例类名与内容 View 打出来，
+        //   用于重新定位"悬浮候选条"宿主（旧 mb.c 已失效）。确认后删除本段。
+        try {
+            val showAt = android.widget.PopupWindow::class.java.getDeclaredMethod(
+                "showAtLocation",
+                View::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            ).also { it.isAccessible = true }
+            hook(showAt)
+                .setId("unified_shadow_window_probe_show")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    (chain.thisObject as? android.widget.PopupWindow)?.let { pw ->
+                        L.i(
+                            "event=unified_shadow_window_probe api=showAtLocation " +
+                                "class=${pw.javaClass.name} content=${pw.contentView?.javaClass?.name}",
+                        )
+                    }
+                    chain.proceed()
+                }
+            ok++
+        } catch (t: Throwable) {
+            L.w("event=hook_failed target=unified_shadow_window_probe_show msg=${t.message}")
         }
 
         return ok

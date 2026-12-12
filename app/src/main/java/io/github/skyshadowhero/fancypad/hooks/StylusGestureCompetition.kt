@@ -5,6 +5,13 @@ package io.github.skyshadowhero.fancypad.hooks
  *
  * 这里只决定哪条分支可以继续，不持有 Android 对象：模型、输入连接和笔迹快照都由调用方
  * 保存。这样异步回调只能凭 [Ticket] 推进自己的会话，不能误伤后来开始的会话。
+ *
+ * ★ 线程约定：本类**不加锁**，全部方法都必须在 IME 主线程调用。现有调用点
+ *   （`onStylusMotion`、`mainHandler` 回调、`onFinishStylusHandwriting` 拦截器）都在主线程，
+ *   调用方用 [StylusImeHooks] 里的 `warnIfNotMainThread` 兜底发日志；新增调用点时必须守住这一条。
+ *
+ * ★ 幂等约定：[finishSession] 与各退回入口都可以被重复触发（框架漏回调、看门狗与真实回调
+ *   撞车）——第一次之后一律返回 [Effect.None]，保证编辑器副作用只发生一次。
  */
 internal class StylusGestureCompetition(val sessionId: Long) {
 
@@ -81,6 +88,9 @@ internal class StylusGestureCompetition(val sessionId: Long) {
     }
 
     fun finishSession(hasInk: Boolean): Effect {
+        // 收会话可以重入（框架重复回调 / 看门狗与真实回调撞车）：只认第一次。
+        // 尤其 READY 分支不改变 state，早先的实现第二次调用会再吐一次 TryPerform。
+        if (sessionFinished) return Effect.None
         sessionFinished = true
         if (!hasInk) {
             state = State.RESOLVED

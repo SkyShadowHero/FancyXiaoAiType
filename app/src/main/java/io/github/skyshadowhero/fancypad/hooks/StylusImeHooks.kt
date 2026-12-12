@@ -287,6 +287,7 @@ class StylusImeHooks(private val module: XposedModule) {
         hookComputeInsets()
         hookFinishInput()
         hookWindowHidden()
+        hookWindowShown()
         hookConfigurationChanged()
         hookPhysicalKeyboardExit()
         hookKeyboardPopupWindow(cl)
@@ -820,6 +821,11 @@ class StylusImeHooks(private val module: XposedModule) {
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
                     val self = chain.thisObject
+                    // 不在随手写态时，把上次"窗口正在关闭"欠下的键盘可见性还回去。
+                    // 必须赶在 proceed 之前：输入视图即将按新可见性布局，晚一步就是空键盘一帧。
+                    if (isTarget(self) && machine.mode != StylusModeMachine.Mode.STYLUS) {
+                        runCatching { toolbar.restorePendingKeyboardContent() }
+                    }
                     chain.proceed()
                     if (isTarget(self) && HookPrefs.stylusEnabled(module)) {
                         val ime = self as InputMethodService
@@ -958,6 +964,29 @@ class StylusImeHooks(private val module: XposedModule) {
     }
 
     /**
+     * `requestShowSelf` 这类"重新显示同一个输入视图"不会走 `onStartInputView`，
+     * 所以窗口再次可见时也要补一次延迟恢复，否则上次退出时暂缓的键盘可见性会一直欠着。
+     */
+    private fun hookWindowShown() {
+        try {
+            val m = InputMethodService::class.java.getDeclaredMethod("onWindowShown")
+            module.hook(m)
+                .setId("stylus_ime_on_window_shown")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val self = chain.thisObject
+                    if (isTarget(self) && machine.mode != StylusModeMachine.Mode.STYLUS) {
+                        runCatching { toolbar.restorePendingKeyboardContent() }
+                            .onFailure { L.w("event=stylus_keyboard_restore_failed msg=${it.message}") }
+                    }
+                    chain.proceed()
+                }
+        } catch (t: Throwable) {
+            L.e("event=stylus_hook_window_shown_failed", t)
+        }
+    }
+
+    /**
      * Android 切入系统手写时可能短暂结束输入或隐藏普通 IME 窗口。先依据最近的
      * 手写活动保护状态，再延时确认：若输入确实没有恢复才退出；否则只恢复工具栏宿主，
      * 绝不清首笔。机器 generation 同时保证旧回调不会误伤后来开启的新会话。
@@ -976,7 +1005,7 @@ class StylusImeHooks(private val module: XposedModule) {
             mainHandler.post {
                 if (!machine.isStale(ticket)) {
                     L.i("event=stylus_lifecycle_exit_confirmed reason=$reason session=false")
-                    exitStylusMode(reason)
+                    exitStylusMode(reason, keepKeyboardHidden = true)
                 }
             }
             return
@@ -993,7 +1022,8 @@ class StylusImeHooks(private val module: XposedModule) {
         if (action == StylusLifecycleAction.EXIT_STYLUS) {
             mainHandler.post {
                 if (!machine.isStale(ticket)) {
-                    runCatching { exitStylusMode(reason) }
+                    // window_hidden 说明窗口已经在关：别在动画里把键盘画出来。
+                    runCatching { exitStylusMode(reason, keepKeyboardHidden = reason == "window_hidden") }
                 }
             }
             return
@@ -1032,7 +1062,7 @@ class StylusImeHooks(private val module: XposedModule) {
                     StylusLifecycleAction.EXIT_STYLUS
                 ) {
                     L.i("event=stylus_lifecycle_exit_confirmed reason=$reason")
-                    exitStylusMode(reason)
+                    exitStylusMode(reason, keepKeyboardHidden = reason == "window_hidden")
                     return@postDelayed
                 }
                 // 旧输入目标的延时回调不得关闭或复活后来获得焦点的新输入框。
@@ -1116,6 +1146,7 @@ class StylusImeHooks(private val module: XposedModule) {
 
         when (action) {
             MotionEvent.ACTION_DOWN -> {
+                warnIfNotMainThread("stroke_started")
                 // 与搜狗的 mTextEditTimer 一致：新一笔落下就撤销上一笔的延迟 OCR，
                 // 否则慢写第二笔时会在半途把第一笔先上屏。
                 workerHandler?.removeCallbacks(recognizeTask)
@@ -1249,11 +1280,12 @@ class StylusImeHooks(private val module: XposedModule) {
 
         // ---- 书写手势 ----
         if (action == MotionEvent.ACTION_UP && justFinished != null) {
+            warnIfNotMainThread("stroke_finished")
             val tracked = justFinished
             val stroke = tracked.points
             val candidate = activeInsertModeSignal == null &&
                 HookPrefs.stylusGestureEnabled() &&
-                looksLikeGesture(stroke)
+                looksLikeGesture(stroke, gateMetrics(ime))
             val effect = gestureCompetition?.onStrokeFinished(candidate)
             if (effect is StylusGestureCompetition.Effect.RecognizeGesture) {
                 startGestureRecognition(ime, tracked, effect.ticket)
@@ -1277,23 +1309,94 @@ class StylusImeHooks(private val module: XposedModule) {
     // ------------------------------------------------------------------ 手势判据
 
     /**
+     * 形状判据的尺寸阈值。
+     *
+     * 常量按 **dp** 定义、运行时乘 density。基准是目标平板实测的 440dpi（density 2.75）：
+     * 下面的 dp 值就是旧裸像素（72/90/70/40/90/36px）除以 2.75 得到的，所以在该设备上
+     * 与原实现逐项等价，换设备才按密度等比缩放。
+     */
+    private class GateMetrics(
+        val minGesturePx: Float,
+        val minStrikePx: Float,
+        val minSplitPx: Float,
+        val maxSplitPx: Float,
+        val minNewlineLegPx: Float,
+        val minCaretPx: Float,
+        val minCaretLegPx: Float,
+    ) {
+        companion object {
+            fun of(density: Float): GateMetrics {
+                // px = dp × density。夹住 extremes：投屏 / 分屏缩放下别把阈值推到离谱量级。
+                val d = if (density.isFinite() && density > 0f) {
+                    density.coerceIn(0.75f, 5f)
+                } else {
+                    GATE_BASELINE_DENSITY
+                }
+                return GateMetrics(
+                    minGesturePx = MIN_GESTURE_DP * d,
+                    minStrikePx = MIN_STRIKE_DP * d,
+                    minSplitPx = MIN_SPLIT_DP * d,
+                    maxSplitPx = MIN_SPLIT_DP * SPLIT_MAX_FACTOR * d,
+                    minNewlineLegPx = MIN_NEWLINE_LEG_DP * d,
+                    minCaretPx = MIN_CARET_DP * d,
+                    minCaretLegPx = MIN_CARET_LEG_DP * d,
+                )
+            }
+        }
+    }
+
+    private object ShapeMask {
+        const val LOOP = 1
+        const val STRIKE = 2
+        const val CARET = 4
+        const val VERTICAL = 8
+        const val POLYLINE = 16
+    }
+
+    /** 每次手势会话按当前 density 取一次，避免逐点读 resources。 */
+    @Volatile private var gateMetricsDensity = 0f
+    @Volatile private var gateMetricsCache: GateMetrics? = null
+
+    private fun gateMetrics(ime: InputMethodService): GateMetrics {
+        val density = runCatching { ime.resources.displayMetrics.density }
+            .getOrDefault(GATE_BASELINE_DENSITY)
+        val cached = gateMetricsCache
+        if (cached != null && gateMetricsDensity == density) return cached
+        val fresh = GateMetrics.of(density)
+        gateMetricsDensity = density
+        gateMetricsCache = fresh
+        return fresh
+    }
+
+    /**
+     * 这一笔像哪几种手势（位掩码）。
+     *
+     * 预筛 [looksLikeGesture] 和模型结果复验 [gestureShapeOk] 共用同一份判据 —— 以前是两份
+     * 代码各写一遍，改了一边忘了另一边就会出现「模型认得出、我们却拒掉」的错配。
+     * 放行系统模型支持的五类：闭合环（圈选）、长横线（划除）、尖角（插入模式）、
+     * 短竖线（连接/拆分）和折线（换行）。
+     */
+    private fun shapesOf(stroke: List<PencilEngine.Pt>, m: GateMetrics): Int {
+        if (stroke.size < 4) return 0
+        val g = Geometry(stroke)
+        if (g.w < m.minGesturePx && g.h < m.minGesturePx) return 0
+        var mask = 0
+        if (isLoopShape(g, m)) mask = mask or ShapeMask.LOOP
+        if (isStrikeShape(g, m)) mask = mask or ShapeMask.STRIKE
+        if (isCaretShape(stroke, g, m)) mask = mask or ShapeMask.CARET
+        if (isVerticalShape(g, m)) mask = mask or ShapeMask.VERTICAL
+        if (isPolylineShape(stroke, g, m)) mask = mask or ShapeMask.POLYLINE
+        return mask
+    }
+
+    /**
      * 便宜的几何预筛：这一笔（配合上一笔）像不像手势。
      *
-     * 只看包围盒、首尾距离、方向这些 O(n) 的量，不碰引擎。放行系统模型支持的五类：
-     * 闭合环（圈选）、长横线（划除）、尖角（插入模式）、短竖线（连接/拆分）和折线（换行）。
-     * 预筛偏宽松：假阳性只是白问一次模型，假阴性才是功能失效。
+     * 只看包围盒、首尾距离、方向这些 O(n) 的量，不碰引擎。预筛偏宽松：假阳性只是白问一次
+     * 模型，假阴性才是功能失效。
      */
-    private fun looksLikeGesture(stroke: List<PencilEngine.Pt>): Boolean {
-        if (stroke.size < 4) return false
-        val g = Geometry(stroke)
-        if (g.w < MIN_GESTURE_PX && g.h < MIN_GESTURE_PX) return false
-
-        return isLoopShape(g) ||
-            isStrikeShape(g) ||
-            isCaretShape(stroke, g) ||
-            isVerticalShape(g) ||
-            isPolylineShape(stroke, g)
-    }
+    private fun looksLikeGesture(stroke: List<PencilEngine.Pt>, m: GateMetrics): Boolean =
+        shapesOf(stroke, m) != 0
 
     /**
      * 引擎给出的手势**再验一遍形状**：模型会认错（真机"横线被识别为圈选"就是它），
@@ -1302,16 +1405,18 @@ class StylusImeHooks(private val module: XposedModule) {
     private fun gestureShapeOk(
         gesture: HandwritingGesture,
         stroke: List<PencilEngine.Pt>,
+        m: GateMetrics,
     ): Boolean {
-        val g = Geometry(stroke)
-        return when (gesture) {
-            is SelectGesture -> isLoopShape(g)
-            is DeleteGesture -> isStrikeShape(g)
-            is InsertModeGesture -> isCaretShape(stroke, g)
-            is JoinOrSplitGesture -> isVerticalShape(g)
-            is InsertGesture -> isPolylineShape(stroke, g)
-            else -> false
+        val need = when (gesture) {
+            is SelectGesture -> ShapeMask.LOOP
+            is DeleteGesture -> ShapeMask.STRIKE
+            is InsertModeGesture -> ShapeMask.CARET
+            is JoinOrSplitGesture -> ShapeMask.VERTICAL
+            is InsertGesture -> ShapeMask.POLYLINE
+            else -> 0
         }
+        if (need == 0) return false
+        return shapesOf(stroke, m) and need != 0
     }
 
     private class Geometry(val stroke: List<PencilEngine.Pt>) {
@@ -1347,41 +1452,32 @@ class StylusImeHooks(private val module: XposedModule) {
                 .toFloat()
     }
 
-    /** 闭合环（画框框）→ 圈选。要求像"框"而不是像「o / 0」。 */
-    private fun isLoopShape(g: Geometry): Boolean {
+    /**
+     * 闭合形状 → 圈选。
+     *
+     * 判据只看**闭合程度**，不再要求"像框"：真机上圈住一整行文字画出来的是宽椭圆，
+     * 它的包围盒四角都在笔迹外面，旧的四角判定必然失败 —— 于是模型说"圈选"，
+     * 我们却按"划除"拒掉（日志里的 `shape_mismatch type=SelectGesture`）。
+     * 而真正的横线首尾相距约等于整个宽度，闭合率接近 1，仍然会被拒。
+     */
+    private fun isLoopShape(g: Geometry, m: GateMetrics): Boolean {
         if (g.gap >= SELECT_GAP_RATIO * maxOf(g.w, g.h)) return false
-        if (g.w <= MIN_GESTURE_PX || g.h <= MIN_GESTURE_PX) return false
-        return frameLike(g)
+        // 高度放宽到 0.6 倍：圈住单行文字时笔画高度只比字高一点。
+        if (g.w <= m.minGesturePx || g.h <= m.minGesturePx * LOOP_MIN_HEIGHT_RATIO) return false
+        return true
     }
 
-    private fun frameLike(g: Geometry): Boolean {
-        val diag = kotlin.math.hypot(g.w.toDouble(), g.h.toDouble()).toFloat()
-        if (diag <= 0f) return false
-        val limit = FRAME_CORNER_RATIO * diag
-        var near = 0
-        for (cx in floatArrayOf(g.minX, g.maxX)) {
-            for (cy in floatArrayOf(g.minY, g.maxY)) {
-                var best = Float.MAX_VALUE
-                for (p in g.stroke) {
-                    val d = kotlin.math
-                        .hypot((p.x - cx).toDouble(), (p.y - cy).toDouble())
-                        .toFloat()
-                    if (d < best) best = d
-                    if (best <= limit) break
-                }
-                if (best <= limit) near++
-            }
-        }
-        return near >= FRAME_CORNERS_MIN
-    }
+    private fun isStrikeShape(g: Geometry, m: GateMetrics): Boolean =
+        g.w > STRIKE_ASPECT * g.h && g.w > m.minStrikePx
 
-    private fun isStrikeShape(g: Geometry): Boolean =
-        g.w > STRIKE_ASPECT * g.h && g.w > MIN_STRIKE_PX
+    private fun isVerticalShape(g: Geometry, m: GateMetrics): Boolean =
+        g.h > SPLIT_ASPECT * g.w && g.h > m.minSplitPx && g.h < m.maxSplitPx
 
-    private fun isVerticalShape(g: Geometry): Boolean =
-        g.h > SPLIT_ASPECT * g.w && g.h > MIN_SPLIT_PX && g.h < MAX_SPLIT_PX
-
-    private fun isPolylineShape(stroke: List<PencilEngine.Pt>, g: Geometry): Boolean {
+    private fun isPolylineShape(
+        stroke: List<PencilEngine.Pt>,
+        g: Geometry,
+        m: GateMetrics,
+    ): Boolean {
         if (stroke.size < MIN_NEWLINE_POINTS) return false
         val corner = cornerIndex(stroke, g.first, g.last)
         if (corner !in 1 until stroke.size - 1) return false
@@ -1392,7 +1488,7 @@ class StylusImeHooks(private val module: XposedModule) {
         val leg2y = g.last.y - c.y
         val leg1 = kotlin.math.hypot(leg1x.toDouble(), leg1y.toDouble()).toFloat()
         val leg2 = kotlin.math.hypot(leg2x.toDouble(), leg2y.toDouble()).toFloat()
-        if (leg1 <= MIN_NEWLINE_LEG_PX || leg2 <= MIN_NEWLINE_LEG_PX) return false
+        if (leg1 <= m.minNewlineLegPx || leg2 <= m.minNewlineLegPx) return false
         val leg1Horizontal = kotlin.math.abs(leg1x) > kotlin.math.abs(leg1y)
         val leg2Horizontal = kotlin.math.abs(leg2x) > kotlin.math.abs(leg2y)
         return leg1Horizontal != leg2Horizontal
@@ -1401,13 +1497,14 @@ class StylusImeHooks(private val module: XposedModule) {
     private fun isCaretShape(
         stroke: List<PencilEngine.Pt>,
         g: Geometry,
+        m: GateMetrics,
     ): Boolean {
-        if (g.w > MIN_CARET_PX && g.h > MIN_CARET_LEG_PX && stroke.size >= 6) {
+        if (g.w > m.minCaretPx && g.h > m.minCaretLegPx && stroke.size >= 6) {
             var turnIdx = 0
             for (i in stroke.indices) if (stroke[i].y < stroke[turnIdx].y) turnIdx = i
             val apexY = stroke[turnIdx].y
             if (turnIdx in 1 until stroke.size - 1 &&
-                g.first.y > apexY + MIN_CARET_LEG_PX && g.last.y > apexY + MIN_CARET_LEG_PX
+                g.first.y > apexY + m.minCaretLegPx && g.last.y > apexY + m.minCaretLegPx
             ) {
                 return true
             }
@@ -1415,7 +1512,7 @@ class StylusImeHooks(private val module: XposedModule) {
             for (i in stroke.indices) if (stroke[i].y > stroke[turnIdx].y) turnIdx = i
             val bottomY = stroke[turnIdx].y
             if (turnIdx in 1 until stroke.size - 1 &&
-                g.first.y < bottomY - MIN_CARET_LEG_PX && g.last.y < bottomY - MIN_CARET_LEG_PX
+                g.first.y < bottomY - m.minCaretLegPx && g.last.y < bottomY - m.minCaretLegPx
             ) {
                 return true
             }
@@ -1465,12 +1562,14 @@ class StylusImeHooks(private val module: XposedModule) {
         val timeout = Runnable { onGestureRecognitionTimeout(attempt) }
         attempt.recognitionTimeout = timeout
         mainHandler.postDelayed(timeout, GESTURE_RECOGNITION_TIMEOUT_MS)
+        // density 只在主线程读一次，后台线程不能碰 resources。
+        val metrics = gateMetrics(ime)
         workerHandler().post {
             val recognized = gestureEngine.recognize(
                 ime.applicationContext,
                 stroke.points.map { PointF(it.x, it.y) },
             )
-            val accepted = recognized != null && gestureShapeOk(recognized, stroke.points)
+            val accepted = recognized != null && gestureShapeOk(recognized, stroke.points, metrics)
             mainHandler.post {
                 onGestureRecognized(attempt, recognized, accepted)
             }
@@ -1491,7 +1590,9 @@ class StylusImeHooks(private val module: XposedModule) {
         val wasRecognizing = attempt.competition.state ==
             StylusGestureCompetition.State.RECOGNIZING
         val gesture = recognized?.takeIf { accepted }
-        attempt.gesture = gesture
+        // 只有"这次回调确实推进了会话"才留下手势对象；被第二笔作废的迟到结果不该带着
+        // 一个已经没资格执行的 gesture 活在 attempt 里。
+        if (wasRecognizing) attempt.gesture = gesture
         val effect = attempt.competition.onRecognitionFinished(
             attempt.ticket,
             accepted = accepted,
@@ -1626,6 +1727,11 @@ class StylusImeHooks(private val module: XposedModule) {
             mainHandler.postDelayed(timeout, GESTURE_PERFORM_WATCHDOG_MS)
             L.i("event=stylus_gesture_performed type=$name")
         } catch (t: Throwable) {
+            // 这里和 [onGesturePerformTimeout] 的策略不同，是有意的：
+            //   - 本地的同步异常发生在请求真正发出去之前（IC 已失效 / 版本不支持 / Binder 已死），
+            //     宿主没机会改文字，所以回退 OCR 是安全的；
+            //   - 而看门狗是"请求已经发出、结果不明"，只能封口，绝不能补写文字。
+            // 若将来改成异步投递，这条判断就不再成立。
             L.e("event=stylus_gesture_perform_failed type=$name", t)
             handleGestureEffect(
                 attempt,
@@ -1718,16 +1824,21 @@ class StylusImeHooks(private val module: XposedModule) {
         attempt: GestureAttempt,
         gesture: HandwritingGesture,
     ): Boolean {
-        val bounds = synchronized(visibleTextLock) {
-            if (sameInputTarget(visibleTextTarget, attempt.inputTarget)) {
-                visibleTextBounds.orEmpty()
-            } else {
-                emptyList()
-            }
+        val bounds: List<StylusLineBounds>? = synchronized(visibleTextLock) {
+            if (sameInputTarget(visibleTextTarget, attempt.inputTarget)) visibleTextBounds else null
+        }
+        if (bounds == null || bounds.isEmpty()) {
+            // null = 还没收到宿主回报（请求在前，回调可能迟到）；空 = 宿主回报了但没有可见行
+            //（空输入框 / 宿主没实现 visibleLineBounds）。两者都按宽容策略放行，但日志要分开，
+            // 否则线上根本分不清"门控失效"和"输入框是空的"。
+            L.i(
+                "event=stylus_text_gate_unknown reason=" +
+                    if (bounds == null) "no_snapshot" else "empty_from_host",
+            )
         }
         return StylusTextGate.hitsVisibleText(
             stroke = attempt.stroke.points.map { StylusPoint(it.x, it.y) },
-            visibleLines = bounds,
+            visibleLines = bounds.orEmpty(),
             closedSelection = gesture is SelectGesture,
         )
     }
@@ -1856,6 +1967,16 @@ class StylusImeHooks(private val module: XposedModule) {
 
     /** 搜狗固定为 500ms；会话结束时 [endSession] 会立刻补做尚未触发的识别。 */
     private fun sessionTimeoutMs(): Long = STYLUS_SESSION_TIMEOUT_MS
+
+    /**
+     * [StylusGestureCompetition] 不加锁，正确性完全依赖"所有调用点都在 IME 主线程"。
+     * 这里只记日志不抛异常 —— Hook 里抛出去会连带弄坏输入法本身。
+     */
+    private fun warnIfNotMainThread(where: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            L.w("event=stylus_gesture_thread_violation where=$where")
+        }
+    }
 
     // ------------------------------------------------------------------ 会话 / 模式
 
@@ -2098,6 +2219,7 @@ class StylusImeHooks(private val module: XposedModule) {
         reason: String,
         forceImeTouchable: Boolean = false,
         finishSession: Boolean = false,
+        keepKeyboardHidden: Boolean = false,
     ) {
         val wasStylus = stylusMode
         val hadPanel = toolbar.isShowing
@@ -2119,10 +2241,15 @@ class StylusImeHooks(private val module: XposedModule) {
         // 物理键盘输入 / 工具栏键切回后，后续 onStartInputView 不能沿用上一次 STYLUS
         // 再把手写面板贴回来；下一次真实落笔会重新上报 STYLUS。
         lastEditorToolType = MotionEvent.TOOL_TYPE_UNKNOWN
-        runCatching { toolbar.hide(forceImeTouchable = forceImeTouchable) }
+        // keepKeyboardHidden：窗口正被系统收走（onWindowHidden），此刻把键盘子 View 置回
+        // 可见会闪现一帧完整键盘。交给下一次 onStartInputView 之前还回去。
+        runCatching { toolbar.hide(forceImeTouchable, restoreKeyboardContent = !keepKeyboardHidden) }
         ink.clear()
         if (finishSession && hadSession) scheduleSessionFinish(reason)
-        L.i("event=stylus_mode_exit reason=$reason mode=${machine.mode}")
+        L.i(
+            "event=stylus_mode_exit reason=$reason mode=${machine.mode} " +
+                "keep_keyboard_hidden=$keepKeyboardHidden",
+        )
     }
 
     /** 退出随手写后落在哪一态：看此刻有没有实体键盘，而不是进入前的状态。 */
@@ -2149,6 +2276,7 @@ class StylusImeHooks(private val module: XposedModule) {
     }
 
     private fun endSession(ime: InputMethodService) {
+        warnIfNotMainThread("end_session")
         sessionActive = false
         val expectedTarget = sessionTarget
         val snapshot = synchronized(stateLock) {
@@ -2459,18 +2587,23 @@ class StylusImeHooks(private val module: XposedModule) {
         /** 撤回历史最多记多少段。 */
         const val UNDO_LIMIT = 32
 
-        const val MIN_GESTURE_PX = 72f
+        /**
+         * 形状判据的基准密度：目标平板实测 440dpi → density 2.75。
+         * 下面的 dp 值 = 旧裸像素（72/90/70/40/90/36px）÷ 2.75，在该设备上与旧实现等价。
+         */
+        const val GATE_BASELINE_DENSITY = 2.75f
+        const val MIN_GESTURE_DP = 26f
         const val SELECT_GAP_RATIO = 0.40f
-        const val FRAME_CORNER_RATIO = 0.10f
-        const val FRAME_CORNERS_MIN = 3
-        const val MIN_STRIKE_PX = 90f
+        /** 闭合圈选的最小高度（相对 [MIN_GESTURE_DP]）：圈一行字时笔画只比字高一点。 */
+        const val LOOP_MIN_HEIGHT_RATIO = 0.6f
+        const val MIN_STRIKE_DP = 33f
         const val STRIKE_ASPECT = 1.5f
-        const val MIN_SPLIT_PX = 70f
-        const val MAX_SPLIT_PX = MIN_SPLIT_PX * 3f
+        const val MIN_SPLIT_DP = 25f
+        const val SPLIT_MAX_FACTOR = 3f
         const val SPLIT_ASPECT = 1.4f
         const val MIN_NEWLINE_POINTS = 8
-        const val MIN_NEWLINE_LEG_PX = 40f
-        const val MIN_CARET_PX = 90f
-        const val MIN_CARET_LEG_PX = 36f
+        const val MIN_NEWLINE_LEG_DP = 14.5f
+        const val MIN_CARET_DP = 33f
+        const val MIN_CARET_LEG_DP = 13f
     }
 }
