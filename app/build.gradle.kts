@@ -99,23 +99,23 @@ kotlin {
 dependencies {
     // 由 LSPosed 框架在运行时提供，绝不能打包进 APK
     compileOnly("io.github.libxposed:api:102.0.0")
-    compileOnly("androidx.annotation:annotation:1.9.1")
+    compileOnly("androidx.annotation:annotation:1.11.0")
 
     // 模块 App 与 Hook 进程通信（RemotePreferences），需要打包
     implementation("io.github.libxposed:service:102.0.0")
 
-    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.core:core-ktx:1.19.1")
     // 1.13.0 起 ComponentActivity 才实现 NavigationEventDispatcherOwner，并把
     // OnBackPressedDispatcher 用 DirectNavigationEventInput 接到 NavigationEventDispatcher。
     // 1.11.0 缺这一层，Miuix NavDisplay / NavigationBackHandler 全部收不到系统返回键
     // （表现：无论在哪一页按返回都直接退出 App）。不要降回去。
     implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
 
     // Miuix 弹层（MiuixPopupHost）内部注册 NavigationBackHandler，需要此宿主
-    implementation("androidx.navigationevent:navigationevent-compose:1.1.2")
+    implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
 
-    implementation(platform("androidx.compose:compose-bom:2025.09.00"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.ui:ui")
     // 动画 api 传递依赖不保证，显式声明（光标页的颜色展开动画用到）
     implementation("androidx.compose.animation:animation")
@@ -124,11 +124,12 @@ dependencies {
     // 光标页导入 SVG 素材时在 App 内栅格化（Android 本身不认 SVG）
     implementation("com.caverock:androidsvg-aar:1.4")
 
-    // 0.9.5-beta04 是当前最新 Beta；全部 Miuix 模块保持同版，避免二进制 API 混用。
-    val miuixVersion = "0.9.5-rc02"
+    // Miuix 全部模块统一在 rc06；图标改用 HyperOS 可变字重符号集
+    // （miuix-icons-symbol），旧的 extended 图标制品停在 rc02，不再使用。
+    val miuixVersion = "0.9.5-rc06"
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:$miuixVersion")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:$miuixVersion")
-    implementation("top.yukonga.miuix.kmp:miuix-icons-android:$miuixVersion")
+    implementation("top.yukonga.miuix.kmp:miuix-icons-symbol-android:$miuixVersion")
     implementation("top.yukonga.miuix.kmp:miuix-blur-android:$miuixVersion")
     implementation("top.yukonga.miuix.kmp:miuix-nav-android:$miuixVersion")
     implementation("top.yukonga.miuix.kmp:miuix-glass-android:$miuixVersion")

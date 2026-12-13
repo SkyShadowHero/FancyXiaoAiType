@@ -1,0 +1,56 @@
+package io.github.skyshadowhero.fancypad.ui.icon
+
+import androidx.compose.ui.graphics.vector.ImageVector
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Desktop
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.icon.symbol.GridView
+import top.yukonga.miuix.kmp.icon.symbol.IcSplitScreenHorizontal
+import top.yukonga.miuix.kmp.icon.symbol.Import
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.Layers
+import top.yukonga.miuix.kmp.icon.symbol.ListView
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.icon.symbol.TopNavigation
+import top.yukonga.miuix.kmp.icon.symbol.Tune
+import top.yukonga.miuix.kmp.symbol.toImageVector
+
+/**
+ * 全模块统一的图标出口。
+ *
+ * Miuix 0.9.5-rc06 起旧的 extended 图标（`miuix-icons`）停在 rc02，新图标以
+ * HyperOS 可变字重符号（`MiuixIcons.Symbol`）发布。这里把用到的符号一次性
+ * 转成 [ImageVector] 并缓存 —— `toImageVector()` 会解析路径，不能放进重组里反复调。
+ *
+ * 命名按「用途」而不是「符号名」：同一个符号可能被多处复用（例如首页标签和
+ * 系统桌面域都用 [Home]），以后换图标只改这一处。
+ */
+internal object AppIcons {
+
+    /** 首页标签 / 系统桌面域：HyperOS 的桌面符号。 */
+    val Home: ImageVector = MiuixIcons.Symbol.Desktop.toImageVector()
+
+    /** 系统桌面域（与 [Home] 同图标，语义名分开便于以后单独调整）。 */
+    val Desktop: ImageVector = Home
+
+    /** 平行窗口动画（平板动画修复）：左右分屏符号。 */
+    val SplitScreenHorizontal: ImageVector = MiuixIcons.Symbol.IcSplitScreenHorizontal.toImageVector()
+
+    /** 小窗控制器。 */
+    val TopNavigation: ImageVector = MiuixIcons.Symbol.TopNavigation.toImageVector()
+
+    val Grid: ImageVector = MiuixIcons.Symbol.GridView.toImageVector()
+    val Info: ImageVector = MiuixIcons.Symbol.Info.toImageVector()
+    val Settings: ImageVector = MiuixIcons.Symbol.Settings.toImageVector()
+    val Refresh: ImageVector = MiuixIcons.Symbol.Refresh.toImageVector()
+    val Import: ImageVector = MiuixIcons.Symbol.Import.toImageVector()
+    val Folder: ImageVector = MiuixIcons.Symbol.Folder.toImageVector()
+    val Edit: ImageVector = MiuixIcons.Symbol.Edit.toImageVector()
+    val Back: ImageVector = MiuixIcons.Symbol.Back.toImageVector()
+    val Tune: ImageVector = MiuixIcons.Symbol.Tune.toImageVector()
+    val Layers: ImageVector = MiuixIcons.Symbol.Layers.toImageVector()
+    val List: ImageVector = MiuixIcons.Symbol.ListView.toImageVector()
+}

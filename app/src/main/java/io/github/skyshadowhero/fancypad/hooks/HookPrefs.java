@@ -82,8 +82,6 @@ public final class HookPrefs {
     private static volatile String fileManagerMenuItems = PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT;
     /** 随手写总开关（system_server 与 com.xiaomi.type 两个进程都读）。 */
     private static volatile boolean stylusEnabled = false;
-    /** 应用侧编辑器兼容兜底白名单；默认只保留原先单独适配的小米便签。 */
-    private static volatile String stylusApps = PrefKeys.STYLUS_APPS_DEFAULT;
     /** 是否显示随手写操作工具栏；关闭不影响识别。 */
     private static volatile boolean stylusToolbarEnabled = false;
     /** 停笔识别延迟（毫秒）：停笔多久之后把攒下的笔迹送去识别。 */
@@ -280,10 +278,6 @@ public final class HookPrefs {
         }
         try {
             stylusEnabled = p.getBoolean(PrefKeys.STYLUS_ENABLED, false);
-        } catch (Throwable ignored) {
-        }
-        try {
-            stylusApps = p.getString(PrefKeys.STYLUS_APPS, PrefKeys.STYLUS_APPS_DEFAULT);
         } catch (Throwable ignored) {
         }
         try {
@@ -516,22 +510,6 @@ public final class HookPrefs {
     /** 随手写总开关（读快照，不触发刷新）。 */
     public static boolean stylusEnabled() {
         return stylusEnabled;
-    }
-
-    /**
-     * 应用侧兼容兜底白名单。空列表 = 谁都不生效；作用域与这份列表必须同时命中。
-     */
-    public static boolean stylusAppAllowed(String pkg) {
-        String list = stylusApps;
-        if (list == null || list.trim().isEmpty() || pkg == null) {
-            return false;
-        }
-        for (String part : list.split("[,\\n]")) {
-            if (part.trim().equals(pkg)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     public static boolean stylusToolbarEnabled() {

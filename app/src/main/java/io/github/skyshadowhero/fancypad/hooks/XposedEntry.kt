@@ -121,9 +121,6 @@ class XposedEntry : XposedModule() {
     /** 随手写 · 输入法进程侧（补 AOSP 的四个 stylus 回调，作用域 com.xiaomi.type）。 */
     private val stylusImeHooks by lazy { StylusImeHooks(this) }
 
-    /** 随手写 · 普通应用侧（只放行已有活动 InputConnection 的安全编辑器）。 */
-    private val stylusAppHooks by lazy { StylusAppHooks(this) }
-
     /**
      * 文件管理器键鼠适配（**只有** `com.android.fileexplorer` 一个进程）。
      *
@@ -246,6 +243,9 @@ class XposedEntry : XposedModule() {
                 ConfigLoader.attach(getRemotePreferences(PrefKeys.GROUP))
                 installWithRetry("ime_appearance") { installHooks(cl) }
                 // 随手写：与输入法外观那批 hook 独立，单独装（installHooks 有自己的幂等守卫）
+                // 先挂「服务创建时再装一次」的兜底：input 方法按需创建，
+                // 只在 onPackageReady 里试 3 次常常赶不上（表现：随手写整块静默失效）。
+                stylusImeHooks.installOnServiceCreate(cl)
                 installWithRetry("ime_stylus") { stylusImeHooks.install(cl) }
             }
 
@@ -307,13 +307,9 @@ class XposedEntry : XposedModule() {
                 }
                 L.i("event=package_ready package=$pkg process=$processName")
                 HookPrefs.bind(this)
-                // 随手写应用侧兜底要同时命中「LSPosed 作用域 + 设置页生效应用」。
-                // 不再因为用户给其它功能加了作用域，就给该应用安装编辑器兼容 Hook。
-                if (HookPrefs.stylusAppAllowed(pkg)) {
-                    installWithRetry("app_stylus") { stylusAppHooks.install(cl) }
-                } else {
-                    L.i("event=install_skipped tag=app_stylus reason=app_not_allowed package=$pkg")
-                }
+                // 随手写**不做**应用侧强制放行：作用域只决定模块能否注入，
+                // 不能因为用户给别的功能加了作用域，就顺手改动该应用的编辑器状态。
+                // 手写是否可用由 system_server 侧（IME 声明 + 页面配置过滤）统一决定。
                 installWithRetry("app_menu") { appMenuHooks.install(cl) }
                 // 平行视界分栏无级：仅在声明了 androidx.window.extensions 的 app 里
                 // 才装得上，其它 app 加载不到目标类会快速失败，无害。
@@ -343,8 +339,6 @@ class XposedEntry : XposedModule() {
         L.i("event=hot_reloading process=$processName")
         runCatching { stylusImeHooks.dispose() }
             .onFailure { L.e("event=hot_reload_cleanup_failed target=stylus_ime", it) }
-        runCatching { stylusAppHooks.dispose() }
-            .onFailure { L.e("event=hot_reload_cleanup_failed target=stylus_app", it) }
         return true
     }
 
@@ -367,8 +361,30 @@ class XposedEntry : XposedModule() {
                 L.w("event=hot_reload_unhook_failed id=${runCatching { h.id }.getOrNull()}")
             }
         }
-        val cl = old.firstNotNullOfOrNull { h ->
+        // ★ 按**包名**分派，不能拿进程名当包名：
+        //   system_server 的 packageName 是 android，processName 却是 system / system_server，
+        //   早先 `processName.substringBefore(':')` 会让它掉进「普通应用」分支，
+        //   在 system_server 里装右键菜单域，同时光标/随手写不会重装。
+        val pkg = ProcessNames.packageOf(param.processName)
+        if (pkg == null) {
+            L.w("event=hot_reload_no_package process=${param.processName}（请重启目标进程）")
+            return
+        }
+        // 旧句柄里既有框架类（BootClassLoader）也有 app 自己的类（PathClassLoader）。
+        // **必须优先选 app 的 PathClassLoader**：它的 parent 就是 BootClassLoader，
+        // 两类都能加载；反过来选 BootClassLoader 就加载不到 `MiInputMethodService`，
+        // 输入法的随手写 hook 会整块装不上（日志里是 stylus_ime_class_missing → give up）。
+        val loaders = old.mapNotNull { h ->
             runCatching { h.executable.declaringClass.classLoader }.getOrNull()
+        }.distinct()
+        val bootLoader = ClassLoader.getSystemClassLoader()?.parent
+        val cl = if (pkg == Target.PACKAGE) {
+            // 输入法进程优先挑「真能加载 MiInputMethodService」的那个。
+            loaders.firstOrNull { runCatching { it.loadClass(Target.IME_SERVICE_CLASS) }.isSuccess }
+                ?: loaders.firstOrNull { it !== bootLoader }
+                ?: loaders.firstOrNull()
+        } else {
+            loaders.firstOrNull { it !== bootLoader } ?: loaders.firstOrNull()
         }
         L.i(
             "event=hot_reloaded process=${param.processName} old=$off/${old.size} " +
@@ -382,7 +398,6 @@ class XposedEntry : XposedModule() {
         installed.set(false)
         stylusImeHooks.resetInstalled()
         stylusSystemHooks.resetInstalled()
-        stylusAppHooks.resetInstalled()
         appMenuHooks.resetInstalled()
         embeddingRatioHooks.resetInstalled()
         hyperViewScaleHooks.resetInstalled()
@@ -391,15 +406,6 @@ class XposedEntry : XposedModule() {
         embeddingHooks.resetInstalled()
         captionHooks.resetInstalled()
         retryCounts.clear()
-        // ★ 按**包名**分派，不能拿进程名当包名：
-        //   system_server 的 packageName 是 android，processName 却是 system / system_server，
-        //   早先 `processName.substringBefore(':')` 会让它掉进「普通应用」分支，
-        //   在 system_server 里装右键菜单域，同时光标/随手写不会重装。
-        val pkg = ProcessNames.packageOf(param.processName)
-        if (pkg == null) {
-            L.w("event=hot_reload_no_package process=${param.processName}（请重启目标进程）")
-            return
-        }
         installForPackage(pkg, cl)
     }
 

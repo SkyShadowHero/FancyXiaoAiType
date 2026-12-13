@@ -18,6 +18,14 @@ object Target {
 
     const val PACKAGE = "com.xiaomi.type"
 
+    /**
+     * 输入法服务的类名。
+     *
+     * 热重载后要从旧句柄里挑 ClassLoader：只有能加载到这个类的那个
+     * （app 的 PathClassLoader）才装了随手写所需的类，BootClassLoader 不行。
+     */
+    const val IME_SERVICE_CLASS = "com.mi.ime.MiInputMethodService"
+
     /** system_server（scope 里写作 `system`）——光标主题域在这里生效。 */
     const val SYSTEM_PACKAGE = "android"
 

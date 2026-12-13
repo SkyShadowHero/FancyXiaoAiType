@@ -672,16 +672,6 @@ object PrefKeys {
     /** 随手写**总开关**（默认关闭：属于实验功能，默认不改变输入法任何行为） */
     const val STYLUS_ENABLED = "stylus_enabled"
 
-    /**
-     * 应用侧编辑器兼容兜底的生效应用（换行分隔包名）。
-     *
-     * LSPosed 作用域只决定模块能否注入；本列表进一步决定注入后是否放开该应用里被 ROM
-     * 禁用的 WebView / 自绘编辑器。默认只保留原先已单独适配的小米便签，避免升级后突然
-     * 对所有已加入作用域的应用生效。
-     */
-    const val STYLUS_APPS = "stylus_apps"
-    const val STYLUS_APPS_DEFAULT = "com.miui.notes"
-
     /** 是否显示搜狗样式的可拖动操作工具栏（默认关闭）；关闭不影响识别与文字上屏。 */
     const val STYLUS_TOOLBAR_ENABLED = "stylus_toolbar_enabled"
 

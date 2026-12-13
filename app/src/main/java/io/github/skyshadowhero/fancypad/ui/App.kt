@@ -15,7 +15,11 @@ import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import io.github.skyshadowhero.fancypad.L
 import io.github.skyshadowhero.fancypad.PrefKeys
 import io.github.skyshadowhero.fancypad.RemoteConfig
+import io.github.libxposed.service.HookedTarget
+import android.os.SystemClock
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.nav.core.navBackStackOf
 import io.github.skyshadowhero.fancypad.ui.navigation.BottomBarStyle
 import io.github.skyshadowhero.fancypad.ui.navigation.AppShell
@@ -160,8 +164,6 @@ class AppUiState {
     // res/xml/method.xml 里没有 android:supportsStylusHandwriting="true"，
     // 系统因此从不把手写会话交给它。
     var stylusEnabled by mutableStateOf(false)
-    /** 应用侧 WebView / 自绘编辑器兼容兜底白名单。 */
-    var stylusApps by mutableStateOf(PrefKeys.STYLUS_APPS_DEFAULT)
     var stylusToolbarEnabled by mutableStateOf(false)
     var stylusDelayMs by mutableStateOf(PrefKeys.STYLUS_DELAY_DEFAULT)
 
@@ -184,10 +186,30 @@ class AppUiState {
     var loaded by mutableStateOf(false)
 
     /**
-     * LSPosed 服务绑定状态：null = 还在等（启动头一两百毫秒），true/false = 已有结论。
+     * LSPosed 服务绑定状态：null = 还在等（启动早期几百毫秒内），true/false = 已有结论。
      * 首页卡片靠它区分「正在连接」和「没激活」，避免每次进入都红一下再变绿。
      */
     var serviceReady by mutableStateOf<Boolean?>(null)
+
+    /**
+     * 当前 LSPosed 作用域。
+     *
+     * 由 [App] 在绑定成功后统一读取并周期刷新 —— 以前这份状态放在 `AppShell` 里
+     * 3 秒轮询一次，服务在两次轮询之间绑上时，首页会先拿到「已连接 + 空作用域」，
+     * 于是红一下再变绿。现在与 [serviceReady] 一起推进。
+     */
+    var scopePackages by mutableStateOf<Set<String>>(emptySet())
+
+    /** 正在被注入的进程（API 102）；未连接时为空。 */
+    var runningTargets by mutableStateOf<List<HookedTarget>>(emptyList())
+
+    /**
+     * 作用域是否已按当前连接状态读过一次。
+     *
+     * 首页据此区分「已连接、但作用域还没读到」与「作用域真的是空的」：
+     * 前者必须继续显示「正在连接」，否则会闪一帧「模块未激活」。
+     */
+    var scopeKnown by mutableStateOf(false)
 
     /**
      * 统一保存入口：装载完成前直接丢弃写入。
@@ -199,10 +221,16 @@ class AppUiState {
 }
 
 /**
- * 服务绑定的缓冲时间。绑定在 Application.onCreate 里发起，通常进入 UI 时已经完成；
- * 这点缓冲只用于兜住偶发的慢绑定，超过就按「未连接」提示，之后一旦绑上会自动收起。
+ * 首次绑定的等待上限。绑定在 Application.onCreate 的后台线程里发起，正常几百毫秒内完成；
+ * 超过这个时间才允许首页判「未连接」。等待期间保持中性提示，不误判成功能失效。
  */
-private const val BIND_GRACE_MS = 1200L
+private const val BIND_GRACE_MS = 2_000L
+
+/** 绑定状态轮询间隔：只读 volatile 标志，不走 binder。 */
+private const val SERVICE_POLL_MS = 200L
+
+/** 已连接时刷新作用域 / 注入进程的间隔。 */
+private const val RUNTIME_REFRESH_MS = 3_000L
 
 /**
  * 应用根：主题 + 导航事件宿主 + 后台装载配置 + 页面外壳。
@@ -235,43 +263,33 @@ fun App(padding: PaddingValues = PaddingValues(0.dp)) {
     } else {
         null
     }
-    // 进入应用时先直接取当前状态：RemoteConfig.init() 在 Application.onCreate 里就已经
-    // 发起绑定，通常到这一帧已经绑好了，那就不必等。
-    // 三态：null = 还在判定（服务可能下一帧才绑上），true/false = 已确定。
-    // 早先这里直接塞 RemoteConfig.isReady（false），于是首帧就是"未激活红"，
-    // 等绑定完成再变绿 —— 每次进首页都闪一下红。
-    var serviceReady by remember {
-        mutableStateOf<Boolean?>(if (RemoteConfig.isReady) true else null)
-    }
+    // 绑定状态与作用域必须在同一条时序里推进：
+    // 早先 App 只把 serviceReady 置 true，作用域仍由 AppShell 每 3 秒轮询一次 ——
+    // 服务在两次轮询之间绑上时，首页会先看到「已连接 + 作用域还是空」，
+    // 于是先显示「模块未激活」再变绿。现在两者都由 applyServiceReady 一次写入。
     LaunchedEffect(Unit) {
-        // 还没绑上时给一小段缓冲（绑定是异步的），但不再像以前那样盲等 15 秒才出结论
-        if (!RemoteConfig.isReady) {
-            var waited = 0
-            while (!RemoteConfig.isReady && waited < BIND_GRACE_MS) {
-                delay(100)
-                waited += 100
-            }
+        // 1) 首次绑定：绑定是异步的（Application.onCreate 里在后台线程发起），
+        //    等待期间 serviceReady 保持 null，首页显示中性的「正在连接」。
+        var waited = 0L
+        while (!RemoteConfig.isReady && waited < BIND_GRACE_MS) {
+            delay(50L)
+            waited += 50L
         }
-        serviceReady = RemoteConfig.isReady
-        uiState.serviceReady = serviceReady
-        if (RemoteConfig.isReady) {
-            loadConfigInto(uiState)
-            uiState.loaded = true
-        }
+        applyServiceReady(uiState, RemoteConfig.isReady)
 
-        // 持续跟随：绑定可能稍后才完成，也可能中途断开（onServiceDied）。
-        // 只读一个 volatile 标志，不走 binder，开销可忽略。
+        // 2) 持续跟随：绑定可能稍后才完成，也可能中途断开（onServiceDied）。
+        //    只读 volatile 标志，不走 binder；已连接时每 3 秒刷新作用域与注入进程。
+        var lastRefresh = SystemClock.elapsedRealtime()
         while (true) {
-            delay(400)
+            delay(SERVICE_POLL_MS)
             val ready = RemoteConfig.isReady
-            if (ready != serviceReady) {
-                serviceReady = ready
-                uiState.serviceReady = ready
+            if (ready != (uiState.serviceReady == true)) {
+                applyServiceReady(uiState, ready)
+                lastRefresh = SystemClock.elapsedRealtime()
                 L.i("event=service_state_changed ready=$ready")
-                if (ready) {
-                    loadConfigInto(uiState)
-                    uiState.loaded = true
-                }
+            } else if (ready && SystemClock.elapsedRealtime() - lastRefresh >= RUNTIME_REFRESH_MS) {
+                refreshRuntimeState(uiState)
+                lastRefresh = SystemClock.elapsedRealtime()
             }
         }
     }
@@ -289,6 +307,39 @@ fun App(padding: PaddingValues = PaddingValues(0.dp)) {
             )
         }
     }
+}
+
+/**
+ * 把一次绑定结论推进到 UI 状态。
+ *
+ * 关键约定：`serviceReady == true` 之后，作用域必须在同一拍读出来并把
+ * [AppUiState.scopeKnown] 置 true；否则首页会出现「已连接 + 作用域为空」的红色闪烁帧
+ * （就是「每次进首页都先显示未连接」的根因）。
+ *
+ * 读操作走 IO：`getScope()` / `runningTargets` 是 binder 往返，不能占主线程。
+ */
+private suspend fun applyServiceReady(uiState: AppUiState, ready: Boolean) {
+    // 先落总状态：断开时首页立刻转红；连接时因为 scopeKnown 还没置 true，
+    // 首页显示的是中性的「正在连接」，等作用域读回来再一起变绿。
+    uiState.serviceReady = ready
+    if (!ready) {
+        uiState.scopePackages = emptySet()
+        uiState.runningTargets = emptyList()
+        uiState.scopeKnown = false
+        return
+    }
+    loadConfigInto(uiState)
+    uiState.loaded = true
+    refreshRuntimeState(uiState)
+}
+
+/** 只刷新作用域与注入进程；已连接时的周期刷新也走这里。 */
+private suspend fun refreshRuntimeState(uiState: AppUiState) {
+    val scope = withContext(Dispatchers.IO) { RemoteConfig.scope() }
+    val running = withContext(Dispatchers.IO) { RemoteConfig.runningTargets() }
+    uiState.scopePackages = scope
+    uiState.runningTargets = running
+    uiState.scopeKnown = true
 }
 
 /** 一次性把远端配置读进 UI 状态。逐键 runCatching，单键异常不影响整体。 */
@@ -528,9 +579,6 @@ private fun loadConfigInto(uiState: AppUiState) {
     // ---- 随手写（默认关闭：实验功能，不改变输入法默认行为）----
     uiState.stylusEnabled = p.runCatching { getBoolean(PrefKeys.STYLUS_ENABLED, false) }
         .getOrDefault(false)
-    uiState.stylusApps = p.runCatching {
-        getString(PrefKeys.STYLUS_APPS, PrefKeys.STYLUS_APPS_DEFAULT)
-    }.getOrNull() ?: PrefKeys.STYLUS_APPS_DEFAULT
     uiState.stylusToolbarEnabled = p.runCatching {
         getBoolean(PrefKeys.STYLUS_TOOLBAR_ENABLED, false)
     }.getOrDefault(false)

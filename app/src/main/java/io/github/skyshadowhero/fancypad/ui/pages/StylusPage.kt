@@ -23,23 +23,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import io.github.skyshadowhero.fancypad.PackageListCodec
 import io.github.skyshadowhero.fancypad.PrefKeys
-import io.github.skyshadowhero.fancypad.RemoteConfig
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import io.github.skyshadowhero.fancypad.ui.ds.*
 import io.github.skyshadowhero.fancypad.ui.state.hex
 
@@ -78,17 +69,6 @@ fun StylusPage(
     padding: PaddingValues,
     scaffoldPadding: PaddingValues,
 ) {
-    val context = LocalContext.current
-    var showAppPicker by remember { mutableStateOf(false) }
-    var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
-    LaunchedEffect(showAppPicker) {
-        if (!showAppPicker || apps.isNotEmpty()) return@LaunchedEffect
-        // 与右键菜单、分栏无级一致：这里只列已经加入 LSPosed 作用域的可启动应用。
-        val scopedPkgs = runCatching { RemoteConfig.service()?.scope }.getOrNull()
-        apps = withContext(Dispatchers.IO) { AppCatalog.load(context) }
-            .filter { scopedPkgs.isNullOrEmpty() || scopedPkgs.contains(it.packageName) }
-    }
-
     LazyColumn(
         modifier = Modifier.padding(padding),
         contentPadding = PaddingValues(
@@ -230,40 +210,8 @@ fun StylusPage(
                 }
             }
 
-            item { SmallTitle("Webview应用兼容") }
-            item {
-                Card {
-                    ArrowPreference(
-                        title = "生效的应用",
-                        summary = runCatching {
-                            val n = PackageListCodec.decode(uiState.stylusApps).size
-                            if (n == 0) "未选择（不启用应用兼容）" else "已选择 $n 个"
-                        }.getOrDefault("未选择（不启用应用兼容）"),
-                        onClick = { showAppPicker = true },
-                    )
-                }
-            }
     }
     }
-
-    val selectedApps = runCatching { PackageListCodec.decode(uiState.stylusApps) }
-        .getOrDefault(emptySet())
-    ScopeAppPickerDialog(
-        show = showAppPicker,
-        apps = apps,
-        selected = selectedApps,
-        title = "选择随手写Webview兼容应用",
-        summary = "只列作用域内的应用；已选择 ${selectedApps.size} 个。修改后强停目标应用再打开。",
-        onToggle = { pkg ->
-            val next = runCatching { PackageListCodec.decode(uiState.stylusApps) }
-                .getOrDefault(emptySet())
-                .toMutableSet()
-                .apply { if (!add(pkg)) remove(pkg) }
-            uiState.stylusApps = PackageListCodec.encode(next)
-            uiState.save { e -> e.putString(PrefKeys.STYLUS_APPS, uiState.stylusApps) }
-        },
-        onDismissRequest = { showAppPicker = false },
-    )
 }
 
 /**

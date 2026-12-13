@@ -1,18 +1,8 @@
 package io.github.skyshadowhero.fancypad.ui.navigation
 
 import androidx.compose.ui.graphics.vector.ImageVector
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Edit
-import top.yukonga.miuix.kmp.icon.extended.GridView
-import top.yukonga.miuix.kmp.icon.extended.Home
-import top.yukonga.miuix.kmp.icon.extended.Folder
-import top.yukonga.miuix.kmp.icon.extended.Import
-import top.yukonga.miuix.kmp.icon.extended.Info
-import top.yukonga.miuix.kmp.icon.extended.Layers
-import top.yukonga.miuix.kmp.icon.extended.ListView
-import top.yukonga.miuix.kmp.icon.extended.Settings
-import top.yukonga.miuix.kmp.icon.extended.Tune
 import io.github.skyshadowhero.fancypad.R
+import io.github.skyshadowhero.fancypad.ui.icon.AppIcons
 import top.yukonga.miuix.kmp.nav.core.NavKey
 
 /**
@@ -114,9 +104,9 @@ data class RouteDomain(val scope: AppScope) : NavKey
  * 顺序就是底栏顺序，也是 `HorizontalPager` 的页序；返回键在非首页标签上先回到首页。
  */
 enum class RootTab(val label: String, val icon: ImageVector) {
-    Home("首页", MiuixIcons.Home),
-    Features("功能", MiuixIcons.GridView),
-    Info("信息", MiuixIcons.Info),
+    Home("首页", AppIcons.Home),
+    Features("功能", AppIcons.Grid),
+    Info("信息", AppIcons.Info),
 }
 
 /**
@@ -139,7 +129,7 @@ enum class AppScope(
     val requiredScope: List<String>,
     /** 一级列表用的矢量 drawable；0 = 用 [icon]。 */
     val iconRes: Int = 0,
-    val icon: ImageVector = MiuixIcons.Info,
+    val icon: ImageVector = AppIcons.Info,
 ) {
     Ime(
         label = "小爱输入法",
@@ -166,14 +156,14 @@ enum class AppScope(
         // 这一域现在横跨两处：平行窗口动画在 SystemUI，一镜到底在 system_server（system），
         // 目标 App 还要各自加进作用域 —— 这里只把"必须"的两个列出来。
         requiredScope = listOf("com.android.systemui", "system"),
-        iconRes = R.drawable.ic_scope_embedding,
+        icon = AppIcons.SplitScreenHorizontal,
     ),
     Caption(
         label = "小窗控制器",
         pkg = "com.android.systemui",
         pages = listOf(RouteCaptionFeatures, RouteCaptionButtons),
         requiredScope = listOf("com.android.systemui"),
-        iconRes = R.drawable.ic_scope_caption,
+        icon = AppIcons.TopNavigation,
     ),
     AppMenu(
         label = "右键菜单",
@@ -181,14 +171,14 @@ enum class AppScope(
         pages = listOf(RouteAppMenu),
         // 目标应用由用户自己加进作用域，没有固定包名 → 永远可选
         requiredScope = emptyList(),
-        icon = MiuixIcons.ListView,
+        icon = AppIcons.List,
     ),
     FileManager(
         label = "文件管理器",
         pkg = "com.android.fileexplorer",
         pages = listOf(RouteFileManager),
         requiredScope = listOf("com.android.fileexplorer"),
-        icon = MiuixIcons.Folder,
+        icon = AppIcons.Folder,
     ),
     ;
 
@@ -235,21 +225,21 @@ fun NavKey.title(): String = when (this) {
 
 /** 路由 → 导航项图标（只有多页作用域会用到） */
 fun NavKey.icon(): ImageVector = when (this) {
-    RouteImeVirtual -> MiuixIcons.Tune
-    RouteImeFloating -> MiuixIcons.Layers
-    RouteImeStylus -> MiuixIcons.Edit
-    RouteCursorPreset -> MiuixIcons.GridView
-    RouteCursorSize -> MiuixIcons.Tune
-    RouteCursorImport -> MiuixIcons.Import
-    RouteParallel -> MiuixIcons.Layers
-    RouteCaptionFeatures -> MiuixIcons.Tune
-    RouteCaptionButtons -> MiuixIcons.GridView
-    RouteCaptionNewWindowApps -> MiuixIcons.ListView
-    RouteAppMenu -> MiuixIcons.ListView
-    RouteFileManager -> MiuixIcons.ListView
-    RouteTheme -> MiuixIcons.Settings
-    RouteCredits -> MiuixIcons.Info
-    else -> MiuixIcons.Info
+    RouteImeVirtual -> AppIcons.Tune
+    RouteImeFloating -> AppIcons.Layers
+    RouteImeStylus -> AppIcons.Edit
+    RouteCursorPreset -> AppIcons.Grid
+    RouteCursorSize -> AppIcons.Tune
+    RouteCursorImport -> AppIcons.Import
+    RouteParallel -> AppIcons.Layers
+    RouteCaptionFeatures -> AppIcons.Tune
+    RouteCaptionButtons -> AppIcons.Grid
+    RouteCaptionNewWindowApps -> AppIcons.List
+    RouteAppMenu -> AppIcons.List
+    RouteFileManager -> AppIcons.List
+    RouteTheme -> AppIcons.Settings
+    RouteCredits -> AppIcons.Info
+    else -> AppIcons.Info
 }
 
 /** 路由所属的作用域；一级页面与「信息」返回 null。 */

@@ -18,8 +18,7 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import io.github.skyshadowhero.fancypad.ui.icon.AppIcons
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -69,7 +68,7 @@ fun PageScaffold(
                     if (canGoBack) {
                         GlassIconButton(onClick = onBack) {
                             Icon(
-                                imageVector = MiuixIcons.Back,
+                                imageVector = AppIcons.Back,
                                 contentDescription = "返回",
                                 tint = MiuixTheme.colorScheme.onSurface,
                             )

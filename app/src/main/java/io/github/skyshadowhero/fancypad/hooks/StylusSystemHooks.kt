@@ -6,6 +6,8 @@ import android.content.ComponentName
 import android.view.inputmethod.InputMethodInfo
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import org.json.JSONArray
+import org.json.JSONObject
 import java.lang.reflect.Field
 
 /**
@@ -61,6 +63,10 @@ class StylusSystemHooks(private val module: XposedModule) {
     @Volatile
     private var installed = false
 
+    /** parcel 侧「让小爱声明支持随手写」是否已经成功改过一次（只用于日志去重）。 */
+    @Volatile
+    private var parcelForced = false
+
     /** 热重载后重新安装用：放掉幂等守卫（含安全中心进程那个）。 */
     fun resetInstalled() {
         installed = false
@@ -81,7 +87,9 @@ class StylusSystemHooks(private val module: XposedModule) {
         if (installed) return true
         val imi = hookInputMethodInfo(cl)
         val bc = hookBindingController(cl)
-        installed = imi || bc
+        val pageConfig = hookHandwritingAppConfig(cl)
+        val parcel = hookInputMethodInfoParcel(cl)
+        installed = imi || bc || pageConfig || parcel
         return installed
     }
 
@@ -168,9 +176,153 @@ class StylusSystemHooks(private val module: XposedModule) {
         }
     }
 
+    /**
+     * `HandwritingConfigManager.getHandwritingAppConfig(packageName)`：MIUI 的「手写页面配置」。
+     *
+     * 链路（真机取证）：这个方法的返回值由 `MiuiInputManagerService.getHandwritingAppConfig()`
+     * 下发给 app 进程，`HandwritingInitiatorStubImpl.onViewAttachedToWindow()` 按
+     * `packageName / activityName / idResourceName / className` 匹配后直接：
+     *
+     * ```
+     * view.setAutoHandwritingEnabled(cfg)
+     * view.setForceDisableHandwriting(!cfg)
+     * ```
+
+     * 配置里 `autoHandwritingEnabled=false` 的条目（小米钱包、计算器、keep 验证码页 …）
+     * 会把手写入口整页关死；这就是「必须把目标应用加进作用域、再用应用侧 hook 改回来」
+     * 的根因。
+     *
+     * 这里在**下发前**把 false 条目过滤掉：app 侧不再收到「强制关闭」，
+     * 保持默认手写能力，也就不需要逐应用加作用域。`true` 的条目（MIUI 自己加白的，
+     * 例如 QQ 浏览器搜索框）原样保留，避免一刀切把原本能写的地方也弄坏。
+     */
+    private fun hookHandwritingAppConfig(cl: ClassLoader): Boolean {
+        return try {
+            val cls = cl.loadClass(CLS_HANDWRITING_CONFIG_MANAGER)
+            val getter = cls.getDeclaredMethod("getHandwritingAppConfig", String::class.java)
+                .apply { isAccessible = true }
+            module.hook(getter)
+                .setId("stylus_page_config")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val raw = chain.proceed() as? String
+                    if (!HookPrefs.stylusEnabled(module) || raw.isNullOrEmpty()) {
+                        raw
+                    } else {
+                        filterForceDisabledEntries(raw)
+                    }
+                }
+            L.i("event=stylus_hook_page_config_installed")
+            true
+        } catch (t: Throwable) {
+            // 类/方法缺失不是致命问题：应用侧兜底仍然生效。
+            L.w("event=stylus_hook_page_config_unavailable msg=${t.message}")
+            false
+        }
+    }
+
+    /**
+     * `InputMethodInfo.writeToParcel()`：让**所有 app 进程**看到小爱声明支持随手写。
+     *
+     * 为什么必须动 parcel：`supportsStylusHandwriting()` 在 app 进程里读的是
+     * `mSupportsStylusHandwriting` 这个字段（由 system_server 序列化下发），
+     * 而不是回到 system_server 问一次。只 hook system_server 的 getter 时，
+     * WebView（Chromium）在 **app 进程**里执行 `k6.o()` 仍然拿到 false：
+     *
+     * ```
+     * k6.o(context):
+     *   stylus_handwriting_enabled == 1
+     *   && InputMethodInfo.supportsStylusHandwriting()   ← 这里在 app 进程读字段
+     * ```
+     *
+     * 于是它退回 `ta0`（什么都不做），WebView 就永远写不了。搜狗之所以"不用 root 也能写"，
+     * 就是因为它在 `method.xml` 里声明了 `supportsStylusHandwriting="true"`，
+     * 系统下发的字段天生是 true，Chromium 会走自己的 `k6` 路径。
+     *
+     * 这里在 system_server 序列化前把该字段改成 true，等价于让小爱"声明"支持；
+     * 只改我们自己输入法，且受 [HookPrefs.stylusWhitelist] 总闸控制。
+     */
+    private fun hookInputMethodInfoParcel(cl: ClassLoader): Boolean {
+        return try {
+            val cls = cl.loadClass("android.view.inputmethod.InputMethodInfo")
+            val field = cls.getDeclaredField("mSupportsStylusHandwriting")
+                .apply { isAccessible = true }
+            val write = cls.getDeclaredMethod(
+                "writeToParcel",
+                android.os.Parcel::class.java,
+                Int::class.javaPrimitiveType,
+            )
+            module.hook(write)
+                .setId("stylus_imi_parcel")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    if (HookPrefs.stylusWhitelist(module)) {
+                        val info = chain.thisObject as? InputMethodInfo
+                        if (info?.packageName == TARGET_PACKAGE) {
+                            runCatching { field.setBoolean(info, true) }
+                                .onSuccess {
+                                    if (!parcelForced) {
+                                        parcelForced = true
+                                        L.i("event=stylus_imi_parcel_forced pkg=$TARGET_PACKAGE")
+                                    }
+                                }
+                                .onFailure { L.sampled("stylus_imi_parcel_set_failed", limit = 3) {
+                                    "event=stylus_imi_parcel_set_failed msg=${it.message}"
+                                } }
+                        }
+                    }
+                    chain.proceed()
+                }
+            L.i("event=stylus_hook_imi_parcel_installed")
+            true
+        } catch (t: Throwable) {
+            L.w("event=stylus_hook_imi_parcel_unavailable msg=${t.message}")
+            false
+        }
+    }
+
+    /**
+     * 从一条 app 级手写配置里删掉 `autoHandwritingEnabled=false` 的条目。
+     *
+     * 输入/输出都是 `HandwritingConfigManager` 的原始格式：
+     * `{"packageName": "...", "enabledViewConfigList": [{"activityName": ..., "config": [...]}], ...}`。
+     * 解析失败原样返回 —— 宁可不改，也不能把手写配置弄坏。
+     */
+    internal fun filterForceDisabledEntries(raw: String): String {
+        val app = runCatching { JSONObject(raw) }.getOrNull() ?: return raw
+        val list = app.optJSONArray("enabledViewConfigList") ?: return raw
+        var changed = false
+        val kept = JSONArray()
+        for (i in 0 until list.length()) {
+            val entry = list.optJSONObject(i) ?: continue
+            val configs = entry.optJSONArray("config") ?: continue
+            val keptConfigs = JSONArray()
+            for (j in 0 until configs.length()) {
+                val cfg = configs.optJSONObject(j) ?: continue
+                if (cfg.has("autoHandwritingEnabled") && !cfg.optBoolean("autoHandwritingEnabled", true)) {
+                    changed = true
+                } else {
+                    keptConfigs.put(cfg)
+                }
+            }
+            if (keptConfigs.length() == 0) {
+                changed = true
+            } else {
+                runCatching { entry.put("config", keptConfigs) }
+                kept.put(entry)
+            }
+        }
+        if (!changed) return raw
+        app.put("enabledViewConfigList", kept)
+        return app.toString()
+    }
+
     private companion object {
         const val CLS_BINDING_CONTROLLER =
             "com.android.server.inputmethod.InputMethodBindingController"
+
+        const val CLS_HANDWRITING_CONFIG_MANAGER =
+            "com.miui.server.input.stylus.handwriting.HandwritingConfigManager"
 
         /** 目标输入法包名。 */
         const val TARGET_PACKAGE = "com.xiaomi.type"

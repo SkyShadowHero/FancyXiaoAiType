@@ -84,8 +84,19 @@ class StylusImeHooks(private val module: XposedModule) {
     @Volatile
     private var installed = false
 
+    /**
+     * 兜底触发器（挂在框架类 `InputMethodService.onCreate`）是否已装。
+     *
+     * `onPackageReady` 只来一次，而输入法服务是**按需创建**的：进程先起来、服务可能
+     * 晚得多才创建；热重载时旧 classloader 还可能已经失效。那一次 `install()` 失败的话，
+     * 随手写会静默失效到进程重启为止 —— 这个触发器保证服务真正创建时再装一次。
+     */
+    @Volatile
+    private var bootstrapInstalled = false
+
     fun resetInstalled() {
         installed = false
+        bootstrapInstalled = false
     }
 
     /** 热重载前：停掉定时任务、摘掉面板、清半截会话（旧一代被冻结后线程仍在跑）。 */
@@ -293,6 +304,41 @@ class StylusImeHooks(private val module: XposedModule) {
         hookKeyboardPopupWindow(cl)
         hookPopupWindows()
         return true
+    }
+
+    /**
+     * 兜底：在输入法服务创建时再尝试装一次随手写 Hook。
+     *
+     * 只挂框架类 `android.inputmethodservice.InputMethodService.onCreate`（boot classpath，
+     * 任何进程都加载得到），服务创建完成后再调 [install]；已经装好时 `install` 自身直接返回。
+     * 这一层解决两类漏装：
+     *
+     * - 进程起来时 `onPackageReady` 的 3 次重试全部早于服务创建，随后不再有安装时机；
+     * - 热重载拿到的 ClassLoader 不对（例如只拿到 BootClassLoader），`MiInputMethodService`
+     *   加载不到而永久降级。
+     */
+    fun installOnServiceCreate(cl: ClassLoader) {
+        if (bootstrapInstalled) return
+        bootstrapInstalled = true
+        try {
+            val onCreate = InputMethodService::class.java.getDeclaredMethod("onCreate")
+                .apply { isAccessible = true }
+            module.hook(onCreate)
+                .setId("stylus_ime_bootstrap")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (!installed) {
+                        runCatching { install(cl) }
+                            .onSuccess { L.i("event=stylus_ime_bootstrap installed=$it") }
+                            .onFailure { L.e("event=stylus_ime_bootstrap_failed", it) }
+                    }
+                    result
+                }
+        } catch (t: Throwable) {
+            bootstrapInstalled = false
+            L.e("event=stylus_ime_bootstrap_hook_failed", t)
+        }
     }
 
     /**

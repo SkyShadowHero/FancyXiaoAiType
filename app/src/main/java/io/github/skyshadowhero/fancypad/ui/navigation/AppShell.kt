@@ -7,7 +7,6 @@ import io.github.skyshadowhero.fancypad.ui.utils.*
 
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import io.github.skyshadowhero.fancypad.RemoteConfig
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -104,16 +103,11 @@ fun AppShell(
 
 
     // ---------------------------------------------------------------- 作用域状态
-    // 3 秒轮询一次 getScope()（轻量 binder），首页卡片与「功能」页置灰都读它。
-    var scopePackages by remember { mutableStateOf(RemoteConfig.scope()) }
-    var runningTargets by remember { mutableStateOf(RemoteConfig.runningTargets()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            scopePackages = RemoteConfig.scope()
-            runningTargets = RemoteConfig.runningTargets()
-            delay(3000)
-        }
-    }
+    // 服务状态、作用域与注入进宿主进程由 App.kt 统一维护（绑定时序只允许一条）：
+    // 这里只取快照，首页卡片与「功能」页置灰都读它。以前这里每 3 秒自己轮询一份，
+    // 服务在两次轮询之间绑上时首页会先拿到空作用域，于是红一下再变绿。
+    val scopePackages = uiState.scopePackages
+    val runningTargets = uiState.runningTargets
 
     // ---------------------------------------------------------------- 标签页（miuix example 的用法）
     //

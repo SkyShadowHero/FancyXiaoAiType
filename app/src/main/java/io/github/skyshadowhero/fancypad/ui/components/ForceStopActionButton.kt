@@ -1,11 +1,10 @@
-﻿package io.github.skyshadowhero.fancypad.ui.components
+package io.github.skyshadowhero.fancypad.ui.components
 
 import androidx.compose.runtime.Composable
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassIconButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Refresh
+import io.github.skyshadowhero.fancypad.ui.icon.AppIcons
 
 /** 一级页面右上角的“强制关闭应用”按钮。 */
 @Composable
@@ -15,7 +14,7 @@ fun ForceStopActionButton(
 ) {
     GlassIconButton(onClick = onClick, backdrop = backdrop) {
         Icon(
-            imageVector = MiuixIcons.Refresh,
+            imageVector = AppIcons.Refresh,
             contentDescription = "强制关闭应用",
         )
     }

@@ -79,7 +79,10 @@ fun HomePage(
             val healthy = framework != null && scopePackages.isNotEmpty()
             HomeStatusCard(
                 healthy = healthy,
-                connecting = uiState.serviceReady == null,
+                // 三态：还没结论（null）或已连接但作用域尚未读到 → 继续显示「正在连接」，
+                // 只有确定没绑上（false）才允许出现「模块未激活」。
+                connecting = uiState.serviceReady == null ||
+                    (uiState.serviceReady == true && !uiState.scopeKnown),
                 framework = framework,
                 api = api,
                 scopeCount = scopePackages.size,

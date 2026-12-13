@@ -21,8 +21,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun rememberTopBlurBackdrop(): LayerBackdrop? {
     if (!isRuntimeShaderSupported()) return null
     val surface = MiuixTheme.colorScheme.surface
-    return rememberLayerBackdrop {
-        drawRect(surface)
-        drawContent()
-    }
+    // Miuix 0.9.5-rc06 起 `rememberLayerBackdrop` 不再收 content lambda：
+    // 内容由 `Modifier.layerBackdrop(backdrop)` 注册，底色改走 backgroundColor
+    // （等价于旧写法里的 drawRect(surface)）。
+    return rememberLayerBackdrop(backgroundColor = surface)
 }
