@@ -1,5 +1,10 @@
 package io.github.skyshadowhero.fancypad.ui.ds
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
@@ -62,6 +67,21 @@ fun SmallTitle(
 @Composable
 fun HorizontalDivider(modifier: Modifier = Modifier) {
     MiuixHorizontalDivider(modifier = modifier)
+}
+
+/**
+ * 设置页里「依赖项出现/消失」的动画：只做上下展开/收起 + 淡入淡出，不做横向缩放。
+ * 与「文件管理器」页子开关的动画一致。
+ */
+@Composable
+fun VerticalReveal(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+    ) {
+        content()
+    }
 }
 
 // ----------------------------------------------------------------------- 设置行（偏好）

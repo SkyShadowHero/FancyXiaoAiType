@@ -119,23 +119,6 @@ private fun CaptionList(
     )
 }
 
-/**
- * 总开关关掉时的提示卡。
- *
- * 不再写「去功能页打开…」—— 每一页顶上都有总开关本身，指路反而是错的。
- */
-@Composable
-private fun CaptionDisabledHint() {
-    Card {
-        Text(
-            text = "小窗控制器总开关已关，这一页的设置都不生效。",
-            modifier = Modifier.padding(16.dp),
-            style = DsTheme.textStyles.footnote1,
-            color = DsTheme.colorScheme.onBackgroundVariant,
-        )
-    }
-}
-
 /** 总开关那一张卡（只在「功能」页出现）。 */
 @Composable
 private fun CaptionMasterCard(uiState: AppUiState) {
@@ -175,110 +158,104 @@ fun CaptionFeaturesPage(
     CaptionList(padding, scaffoldPadding) {
         item { SmallTitle("小窗控制器") }
         item { CaptionMasterCard(uiState) }
-
-        if (!uiState.captionEnabled) {
-            item { CaptionDisabledHint() }
-            return@CaptionList
-        }
-
-        item { SmallTitle("功能开关") }
         item {
-            Card {
-                SwitchPreference(
-                    checked = uiState.captionCloseAsMinus && closeOn,
-                    onCheckedChange = { checked ->
-                        uiState.captionCloseAsMinus = checked
-                        uiState.save { e -> e.putBoolean(PrefKeys.CAPTION_CLOSE_AS_MINUS, checked) }
-                    },
-                    title = "× 改成 −",
-                    summary = if (closeOn) {
-                        "只换图标，点击仍是关闭"
-                    } else {
-                        "「关闭小窗」按钮已关闭，先在上面的按钮页打开它"
-                    },
-                    enabled = closeOn,
-                )
-                SwitchPreference(
-                    checked = uiState.captionForceClose,
-                    onCheckedChange = { checked ->
-                        uiState.captionForceClose = checked
-                        uiState.save { e -> e.putBoolean(PrefKeys.CAPTION_FORCE_CLOSE, checked) }
-                    },
-                    title = "添加强制关闭应用按钮",
-                    summary = "播完关闭动画后杀进程，后台不留",
-                )
-                SwitchPreference(
-                    checked = uiState.captionHideCurrentState,
-                    onCheckedChange = { checked ->
-                        uiState.captionHideCurrentState = checked
-                        uiState.save { e ->
-                            e.putBoolean(PrefKeys.CAPTION_HIDE_CURRENT_STATE, checked)
-                        }
-                    },
-                    title = "隐藏当前状态的按钮",
-                    summary = "按框架标记的当前状态藏：全屏 / 小窗 / 分屏·左|上 / 分屏·右|下",
-                )
-                SwitchPreference(
-                    checked = uiState.captionAlwaysNewWindow && newWindowOn,
-                    onCheckedChange = { checked ->
-                        uiState.captionAlwaysNewWindow = checked
-                        uiState.save { e ->
-                            e.putBoolean(PrefKeys.CAPTION_ALWAYS_NEW_WINDOW, checked)
-                        }
-                    },
-                    title = "始终显示「新窗口」",
-                    summary = if (newWindowOn) {
-                        "应用不支持多实例时也显示"
-                    } else {
-                        "「新窗口」按钮已关闭，先在上面的按钮页打开它"
-                    },
-                    enabled = newWindowOn,
-                )
-                // 与输入法各页新选项一致：展开 + 淡入出现、收缩 + 淡出消失。
-                AnimatedVisibility(
-                    visible = newWindowOn && uiState.captionAlwaysNewWindow,
-                    enter = expandVertically(animationSpec = tween(220)) +
-                        fadeIn(animationSpec = tween(220)),
-                    exit = shrinkVertically(animationSpec = tween(180)) +
-                        fadeOut(animationSpec = tween(140)),
-                ) {
-                    Column {
-                        GlassDropdownPreference(
-                            title = "名单模式",
-                            items = listOf("白名单", "黑名单"),
-                            selectedIndex = if (uiState.captionNewWindowWhitelist) 0 else 1,
-                            backdrop = LocalPageBackdrop.current,
-                            onSelectedIndexChange = { index ->
-                                val checked = index == 0
-                                uiState.captionNewWindowWhitelist = checked
-                                uiState.save { e ->
-                                    e.putBoolean(PrefKeys.CAPTION_NEW_WINDOW_WHITELIST, checked)
+            VerticalReveal(visible = uiState.captionEnabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                     SmallTitle("功能开关") 
+                                Card {
+                                    SwitchPreference(
+                                        checked = uiState.captionCloseAsMinus && closeOn,
+                                        onCheckedChange = { checked ->
+                                            uiState.captionCloseAsMinus = checked
+                                            uiState.save { e -> e.putBoolean(PrefKeys.CAPTION_CLOSE_AS_MINUS, checked) }
+                                        },
+                                        title = "× 改成 −",
+                                        summary = if (closeOn) {
+                                            "只换图标，点击仍是关闭"
+                                        } else {
+                                            "「关闭小窗」按钮已关闭，先在上面的按钮页打开它"
+                                        },
+                                        enabled = closeOn,
+                                    )
+                                    SwitchPreference(
+                                        checked = uiState.captionForceClose,
+                                        onCheckedChange = { checked ->
+                                            uiState.captionForceClose = checked
+                                            uiState.save { e -> e.putBoolean(PrefKeys.CAPTION_FORCE_CLOSE, checked) }
+                                        },
+                                        title = "添加强制关闭应用按钮",
+                                        summary = "播完关闭动画后杀进程，后台不留",
+                                    )
+                                    SwitchPreference(
+                                        checked = uiState.captionHideCurrentState,
+                                        onCheckedChange = { checked ->
+                                            uiState.captionHideCurrentState = checked
+                                            uiState.save { e ->
+                                                e.putBoolean(PrefKeys.CAPTION_HIDE_CURRENT_STATE, checked)
+                                            }
+                                        },
+                                        title = "隐藏当前状态的按钮",
+                                        summary = "按框架标记的当前状态藏：全屏 / 小窗 / 分屏·左|上 / 分屏·右|下",
+                                    )
+                                    SwitchPreference(
+                                        checked = uiState.captionAlwaysNewWindow && newWindowOn,
+                                        onCheckedChange = { checked ->
+                                            uiState.captionAlwaysNewWindow = checked
+                                            uiState.save { e ->
+                                                e.putBoolean(PrefKeys.CAPTION_ALWAYS_NEW_WINDOW, checked)
+                                            }
+                                        },
+                                        title = "始终显示「新窗口」",
+                                        summary = if (newWindowOn) {
+                                            "应用不支持多实例时也显示"
+                                        } else {
+                                            "「新窗口」按钮已关闭，先在上面的按钮页打开它"
+                                        },
+                                        enabled = newWindowOn,
+                                    )
+                                    // 与输入法各页一致：上下展开/收起 + 淡入淡出，不做横向缩放。
+                                    VerticalReveal(
+                                        visible = newWindowOn && uiState.captionAlwaysNewWindow,
+                                    ) {
+                                        Column {
+                                            GlassDropdownPreference(
+                                                title = "名单模式",
+                                                items = listOf("白名单", "黑名单"),
+                                                selectedIndex = if (uiState.captionNewWindowWhitelist) 0 else 1,
+                                                backdrop = LocalPageBackdrop.current,
+                                                onSelectedIndexChange = { index ->
+                                                    val checked = index == 0
+                                                    uiState.captionNewWindowWhitelist = checked
+                                                    uiState.save { e ->
+                                                        e.putBoolean(PrefKeys.CAPTION_NEW_WINDOW_WHITELIST, checked)
+                                                    }
+                                                },
+                                            )
+                                            ArrowPreference(
+                                                title = "生效的应用",
+                                                summary = if (newWindowSelectedApps.isEmpty()) {
+                                                    if (uiState.captionNewWindowWhitelist) "未选择（谁都不显示）" else "未选择（不排除）"
+                                                } else {
+                                                    "已选择 ${newWindowSelectedApps.size} 个"
+                                                },
+                                                onClick = onOpenNewWindowApps,
+                                            )
+                                        }
+                                    }
+                                    SwitchPreference(
+                                        checked = uiState.captionHideDots,
+                                        onCheckedChange = { checked ->
+                                            uiState.captionHideDots = checked
+                                            uiState.save { e -> e.putBoolean(PrefKeys.CAPTION_HIDE_DOTS, checked) }
+                                        },
+                                        title = "隐藏三点控制器",
+                                        summary = "只是看不见，那块区域仍然点得开菜单",
+                                    )
                                 }
-                            },
-                        )
-                        ArrowPreference(
-                            title = "生效的应用",
-                            summary = if (newWindowSelectedApps.isEmpty()) {
-                                if (uiState.captionNewWindowWhitelist) "未选择（谁都不显示）" else "未选择（不排除）"
-                            } else {
-                                "已选择 ${newWindowSelectedApps.size} 个"
-                            },
-                            onClick = onOpenNewWindowApps,
-                        )
-                    }
                 }
-                SwitchPreference(
-                    checked = uiState.captionHideDots,
-                    onCheckedChange = { checked ->
-                        uiState.captionHideDots = checked
-                        uiState.save { e -> e.putBoolean(PrefKeys.CAPTION_HIDE_DOTS, checked) }
-                    },
-                    title = "隐藏三点控制器",
-                    summary = "只是看不见，那块区域仍然点得开菜单",
-                )
             }
         }
-    }
+}
 }
 
 /**
@@ -342,66 +319,61 @@ fun CaptionButtonsPage(
     CaptionList(padding, scaffoldPadding) {
         item { SmallTitle("小窗控制器") }
         item { CaptionMasterCard(uiState) }
-
-        if (!uiState.captionEnabled) {
-            item { CaptionDisabledHint() }
-            return@CaptionList
-        }
-
-        item { SmallTitle("按钮开关") }
         item {
-            Card {
-                FRAMEWORK_MENU_BUTTONS.forEach { button ->
-                    SwitchPreference(
-                        checked = button.key !in hidden,
-                        onCheckedChange = { checked -> setHidden(button.key, !checked) },
-                        title = button.label,
-                    )
+            VerticalReveal(visible = uiState.captionEnabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                     SmallTitle("按钮开关") 
+                                Card {
+                                    FRAMEWORK_MENU_BUTTONS.forEach { button ->
+                                        SwitchPreference(
+                                            checked = button.key !in hidden,
+                                            onCheckedChange = { checked -> setHidden(button.key, !checked) },
+                                            title = button.label,
+                                        )
+                                    }
+                                }
+                     SmallTitle("按钮顺序 · 长按拖动图标") 
+                                Card {
+                                    if (visibleOrder.isEmpty()) {
+                                        Text(
+                                            text = "没有启用的按钮",
+                                            modifier = Modifier.padding(16.dp),
+                                            style = DsTheme.textStyles.footnote1,
+                                            color = DsTheme.colorScheme.onBackgroundVariant,
+                                        )
+                                    } else {
+                                        ButtonOrderStrip(
+                                            order = visibleOrder,
+                                            shortLabelOf = { buttonKey ->
+                                                ALL_MENU_BUTTONS.first { it.key == buttonKey }.short
+                                            },
+                                            iconOf = { buttonKey ->
+                                                // 开了「× 改成 −」的话，顺序条里的关闭图标也要跟着变
+                                                if (buttonKey == PrefKeys.CB_CLOSE && uiState.captionCloseAsMinus) {
+                                                    R.drawable.cap_btn_close_minus
+                                                } else {
+                                                    ALL_MENU_BUTTONS.first { it.key == buttonKey }.icon
+                                                }
+                                            },
+                                            onMove = { from, to -> moveVisible(from, to) },
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.End,
+                                    ) {
+                                        TextButton(
+                                            text = "恢复默认顺序",
+                                            onClick = { saveOrder(CaptionButtons.parseKeys(PrefKeys.CAPTION_BUTTON_DEFAULT_ORDER)) },
+                                        )
+                                    }
+                                }
                 }
             }
         }
-
-        item { SmallTitle("按钮顺序 · 长按拖动图标") }
-        item {
-            Card {
-                if (visibleOrder.isEmpty()) {
-                    Text(
-                        text = "没有启用的按钮",
-                        modifier = Modifier.padding(16.dp),
-                        style = DsTheme.textStyles.footnote1,
-                        color = DsTheme.colorScheme.onBackgroundVariant,
-                    )
-                } else {
-                    ButtonOrderStrip(
-                        order = visibleOrder,
-                        shortLabelOf = { buttonKey ->
-                            ALL_MENU_BUTTONS.first { it.key == buttonKey }.short
-                        },
-                        iconOf = { buttonKey ->
-                            // 开了「× 改成 −」的话，顺序条里的关闭图标也要跟着变
-                            if (buttonKey == PrefKeys.CB_CLOSE && uiState.captionCloseAsMinus) {
-                                R.drawable.cap_btn_close_minus
-                            } else {
-                                ALL_MENU_BUTTONS.first { it.key == buttonKey }.icon
-                            }
-                        },
-                        onMove = { from, to -> moveVisible(from, to) },
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(
-                        text = "恢复默认顺序",
-                        onClick = { saveOrder(CaptionButtons.parseKeys(PrefKeys.CAPTION_BUTTON_DEFAULT_ORDER)) },
-                    )
-                }
-            }
-        }
-    }
+}
 }
 
 /**

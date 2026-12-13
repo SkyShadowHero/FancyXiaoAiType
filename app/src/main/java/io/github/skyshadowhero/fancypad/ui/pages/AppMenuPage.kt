@@ -90,7 +90,7 @@ fun AppMenuPage(
                     summary = "换成 Miuix 柔光玻璃菜单：24dp 圆角、泛光描边、阴影与展开动画，" +
                         "不采样背景（无背景模糊，保留动画模糊）。需把应用加进作用域并强停一次",
                 )
-                if (uiState.appMenuEnabled) {
+                VerticalReveal(visible = uiState.appMenuEnabled) {
                     ArrowPreference(
                         title = "生效的应用",
                         summary = runCatching {

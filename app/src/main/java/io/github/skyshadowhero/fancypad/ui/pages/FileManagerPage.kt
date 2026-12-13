@@ -5,6 +5,10 @@ import io.github.skyshadowhero.fancypad.ui.components.*
 import io.github.skyshadowhero.fancypad.ui.ds.*
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -72,7 +76,11 @@ fun FileManagerPage(
 
         item {
             // 总开关关掉时所有子项隐藏：没有作用对象时留着只会让人误以为改了有用。
-            AnimatedVisibility(visible = uiState.fileMgrEnabled) {
+            AnimatedVisibility(
+                visible = uiState.fileMgrEnabled,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
                 Card {
                     SwitchPreference(
                         checked = uiState.fileMgrRightClick,
@@ -108,7 +116,11 @@ fun FileManagerPage(
         }
 
         item {
-            AnimatedVisibility(visible = uiState.fileMgrEnabled) {
+            AnimatedVisibility(
+                visible = uiState.fileMgrEnabled,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
                 Card {
                     val count = runCatching {
                         uiState.fileMgrMenuItems.split(",").count { it.isNotBlank() }

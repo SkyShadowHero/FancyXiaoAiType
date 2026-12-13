@@ -105,19 +105,20 @@ fun CursorPresetPage(
                 )
             }
         }
-        if (cursorEnabled) {
-            previewSection(state)
-            presetSection(state, onOpenColors)
-        }
+        previewSection(state, cursorEnabled)
+        presetSection(state, onOpenColors, cursorEnabled)
     }
 }
 
-private fun LazyListScope.previewSection(state: CursorUiState) {
+private fun LazyListScope.previewSection(state: CursorUiState, visible: Boolean) {
     val presets = presetList(state.themes, state.labels, state.importedKeys.isNotEmpty())
     val current = presets.firstOrNull { it.id == state.preset } ?: presets.first()
     val thumb = current.themeName?.let { state.thumbs[it] }
-    item { SmallTitle("当前光标") }
     item {
+            VerticalReveal(visible = visible) { SmallTitle("当前光标") }
+        }
+    item {
+            VerticalReveal(visible = visible) {
         Card {
             // Card 自身 insideMargin = 0，裸内容要自己用组件默认内边距
             Row(
@@ -155,15 +156,23 @@ private fun LazyListScope.previewSection(state: CursorUiState) {
             }
         }
     }
+        }
 }
 
 /**
  * 主题预设。可改色的预设（AOSP / GoogleDot）被选中时，该行下方展开「颜色设置 ›」，
  * 点进去是二级页（与原模块一致）。
  */
-private fun LazyListScope.presetSection(state: CursorUiState, onOpenColors: () -> Unit) {
-    item { SmallTitle("主题预设") }
+private fun LazyListScope.presetSection(
+    state: CursorUiState,
+    onOpenColors: () -> Unit,
+    visible: Boolean,
+) {
     item {
+            VerticalReveal(visible = visible) { SmallTitle("主题预设") }
+        }
+    item {
+            VerticalReveal(visible = visible) {
         Card {
             presetList(state.themes, state.labels, state.importedKeys.isNotEmpty()).forEach { p ->
                 val rowThumb = p.themeName?.let { state.thumbs[it] }
@@ -198,6 +207,7 @@ private fun LazyListScope.presetSection(state: CursorUiState, onOpenColors: () -
             }
         }
     }
+        }
 }
 
 // ------------------------------------------------------------------- 大小
