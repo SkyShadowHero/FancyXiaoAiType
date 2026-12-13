@@ -4,16 +4,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.icon.symbol.Desktop
-import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.IcSplitScreenHorizontal
 import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.KeyboardMouseSharing
+import top.yukonga.miuix.kmp.icon.symbol.KeyboardStylus
 import top.yukonga.miuix.kmp.icon.symbol.Layers
 import top.yukonga.miuix.kmp.icon.symbol.ListView
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.icon.symbol.Stylus
 import top.yukonga.miuix.kmp.icon.symbol.TopNavigation
 import top.yukonga.miuix.kmp.icon.symbol.Tune
 import top.yukonga.miuix.kmp.symbol.toImageVector
@@ -48,9 +50,17 @@ internal object AppIcons {
     val Refresh: ImageVector = MiuixIcons.Symbol.Refresh.toImageVector()
     val Import: ImageVector = MiuixIcons.Symbol.Import.toImageVector()
     val Folder: ImageVector = MiuixIcons.Symbol.Folder.toImageVector()
-    val Edit: ImageVector = MiuixIcons.Symbol.Edit.toImageVector()
     val Back: ImageVector = MiuixIcons.Symbol.Back.toImageVector()
     val Tune: ImageVector = MiuixIcons.Symbol.Tune.toImageVector()
     val Layers: ImageVector = MiuixIcons.Symbol.Layers.toImageVector()
     val List: ImageVector = MiuixIcons.Symbol.ListView.toImageVector()
+
+    /** 小爱输入法 · 虚拟键盘。 */
+    val KeyboardStylus: ImageVector = MiuixIcons.Symbol.KeyboardStylus.toImageVector()
+
+    /** 小爱输入法 · 悬浮键盘。 */
+    val KeyboardMouseSharing: ImageVector = MiuixIcons.Symbol.KeyboardMouseSharing.toImageVector()
+
+    /** 小爱输入法 · 随手写。 */
+    val Stylus: ImageVector = MiuixIcons.Symbol.Stylus.toImageVector()
 }

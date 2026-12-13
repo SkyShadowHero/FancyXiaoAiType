@@ -225,9 +225,9 @@ fun NavKey.title(): String = when (this) {
 
 /** 路由 → 导航项图标（只有多页作用域会用到） */
 fun NavKey.icon(): ImageVector = when (this) {
-    RouteImeVirtual -> AppIcons.Tune
-    RouteImeFloating -> AppIcons.Layers
-    RouteImeStylus -> AppIcons.Edit
+    RouteImeVirtual -> AppIcons.KeyboardStylus
+    RouteImeFloating -> AppIcons.KeyboardMouseSharing
+    RouteImeStylus -> AppIcons.Stylus
     RouteCursorPreset -> AppIcons.Grid
     RouteCursorSize -> AppIcons.Tune
     RouteCursorImport -> AppIcons.Import
