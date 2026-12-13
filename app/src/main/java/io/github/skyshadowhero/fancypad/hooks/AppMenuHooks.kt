@@ -12,7 +12,6 @@ import android.os.Looper
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewTreeObserver
 import android.widget.ListView
 import android.widget.PopupWindow
 import android.widget.TextView
@@ -120,6 +119,9 @@ class AppMenuHooks(private val module: XposedInterface) {
     /** 热重载后重新安装用：放掉幂等守卫。 */
     fun resetInstalled() { installed = false }
 
+    /** 菜单生命周期轮询用。必须用主线程 Handler，不能挂在会被 detach 的 View 上。 */
+    private val mainHandler = Handler(Looper.getMainLooper())
+
 
     /**
      * 每个宿主窗口一个柔光玻璃覆盖层。
@@ -183,10 +185,18 @@ class AppMenuHooks(private val module: XposedInterface) {
                 .setId("appmenu_show_dropdown")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
-                    // 宽度：**不由本模块设定**（宿主按内容 wrap 就够了）。
-                    // 曾经在 show() 之前预设宽度以求"不突变"，但那会命中**任何带列表的弹窗**
-                    // （下拉框 / 自动补全 / 分享面板 / 应用自己的选择菜单），把它们的宽度一起重算
-                    // → 截断（实测误伤了长按菜单）。
+                    // 在 show() 之前把目标菜单的内容设为透明：原生弹窗从第一帧就不可见，
+                    // 不会先闪一下安卓原生的菜单再切到玻璃。
+                    val preHide = runCatching {
+                        val popup = chain.getThisObject() as? PopupWindow
+                        val content = popup?.contentView
+                        if (content != null && isTargetMenuContent(content)) {
+                            content.alpha = 0f
+                            true
+                        } else {
+                            false
+                        }
+                    }.getOrDefault(false)
                     val result = chain.proceed()
                     runCatching {
                         val popup = chain.getThisObject() as? PopupWindow
@@ -205,7 +215,7 @@ class AppMenuHooks(private val module: XposedInterface) {
                                 )
                             }
                         }
-                        onShown(popup, anchorView)
+                        onShown(popup, anchorView, preHide)
                     }
                     result
                 }
@@ -222,10 +232,16 @@ class AppMenuHooks(private val module: XposedInterface) {
                 .setId("appmenu_show_at_location")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
-                    // 宽度：**不由本模块设定**（宿主按内容 wrap 就够了）。
-                    // 曾经在 show() 之前预设宽度以求"不突变"，但那会命中**任何带列表的弹窗**
-                    // （下拉框 / 自动补全 / 分享面板 / 应用自己的选择菜单），把它们的宽度一起重算
-                    // → 截断（实测误伤了长按菜单）。
+                    val preHide = runCatching {
+                        val popup = chain.getThisObject() as? PopupWindow
+                        val content = popup?.contentView
+                        if (content != null && isTargetMenuContent(content)) {
+                            content.alpha = 0f
+                            true
+                        } else {
+                            false
+                        }
+                    }.getOrDefault(false)
                     val result = chain.proceed()
                     runCatching {
                         val popup = chain.getThisObject() as? PopupWindow
@@ -239,7 +255,7 @@ class AppMenuHooks(private val module: XposedInterface) {
                                 )
                             }
                         }
-                        onShown(popup, anchorView)
+                        onShown(popup, anchorView, preHide)
                     }
                     result
                 }
@@ -283,28 +299,45 @@ class AppMenuHooks(private val module: XposedInterface) {
     // ------------------------------------------------------------------ 判定
 
     /** 每次 `PopupWindow` 显示都会进来；判定不过就直接返回。 */
-    private fun onShown(popup: PopupWindow?, anchor: View?) {
+    private fun onShown(popup: PopupWindow?, anchor: View?, preHidden: Boolean = false) {
         if (popup == null) return
         val content = runCatching { popup.contentView }.getOrNull() ?: return
-        if (findMenuList(content) == null) {
-            // 不是菜单：只在开关打开时记一条「探针」，用来找出「没被改造到的那些菜单」
-            // 到底长什么样（是别种弹窗？还是我们的判定条件太窄？）。
-            if (HookPrefs.appMenuEnabled()) diag(content, "probe reason=no_menu_list")
-            return
-        }
-
         // 每次改造前从框架重读偏好：不然「在 App 里关掉开关」对已注入的进程不生效
         //（变更通知不一定能到达已注入进程，旧快照会一直用下去）。
         runCatching { HookPrefs.rebind(module) }
 
         if (!HookPrefs.appMenuEnabled()) {
+            if (preHidden) content.alpha = 1f
             diag(content, "skipped reason=disabled")
             return
         }
         val ctx = runCatching { content.context }.getOrNull() ?: return
 
         // 分类开关 + 应用白名单（白名单为空 = 不限制）。
-        val list0 = findMenuList(content) ?: return
+        val list0 = findMenuList(content)
+        if (list0 == null) {
+            // 不是 ListView：自动填充、文字选择栏这类「按钮弹窗」也强制套玻璃。
+            val textEntries = if (HookPrefs.appMenuAppAllowed(ctx.packageName)) {
+                textMenuEntries(content)
+            } else {
+                emptyList()
+            }
+            if (textEntries.isNotEmpty() &&
+                runCatching {
+                    presentGenericMenu(popup, content, anchor, textEntries)
+                }.getOrDefault(false)
+            ) {
+                diag(content, "glass text n=${textEntries.size}")
+                return
+            }
+            L.i(
+                "event=appmenu_probe reason=no_menu_list pkg=${ctx.packageName} " +
+                    "cls=${content.javaClass.name} focusable=${popup.isFocusable}",
+            )
+            if (preHidden) content.alpha = 1f
+            if (HookPrefs.appMenuEnabled()) diag(content, "probe reason=no_menu_list")
+            return
+        }
         // **只在确认是目标菜单时才动手**：用 ListView 自身的类名判定。
         // 注意不能按"行"判定 —— `show()` 刚返回时 ListView 还没布局，子项是空的。
         //   框架菜单 → MenuPopupWindow$MenuDropDownListView
@@ -312,13 +345,19 @@ class AppMenuHooks(private val module: XposedInterface) {
         // 其它弹窗（下拉框 / 自动补全 / 分享面板 / 应用自己的选择菜单 / SystemUI 的长按工具栏）
         // 一个字节都不碰 —— 这是之前误伤长按菜单宽度的根源。
         val listCls = list0.javaClass.name
+        L.i(
+            "event=appmenu_popup list=$listCls rows=${rowCount(list0)} " +
+                "pkg=${ctx.packageName}",
+        )
         if (!listCls.contains("MenuDropDownListView") &&
             !listCls.contains("KeyboardAccessibleListView")
         ) {
+            if (preHidden) content.alpha = 1f
             diag(content, "skipped reason=not_target_menu cls=$listCls")
             return
         }
         if (!HookPrefs.appMenuAppAllowed(ctx.packageName)) {
+            if (preHidden) content.alpha = 1f
             diag(content, "skipped reason=app_not_allowed pkg=${ctx.packageName}")
             return
         }
@@ -327,29 +366,106 @@ class AppMenuHooks(private val module: XposedInterface) {
         // 布局互相干扰），这里保留宿主/系统自己的出现动画。
 
         // 改造统一推迟到布局之后（子视图存在、尺寸已知）。
-        val once = AtomicInteger(0)
-        runCatching {
-            content.viewTreeObserver.addOnGlobalLayoutListener(
-                object : ViewTreeObserver.OnGlobalLayoutListener {
-                    override fun onGlobalLayout() {
-                        if (once.incrementAndGet() > 3) {
-                            runCatching {
-                                content.viewTreeObserver.removeOnGlobalLayoutListener(this)
-                            }
-                            return
-                        }
-                        runCatching { presentMenu(popup, ctx, content, list0, anchor) }
-                    }
+        // 只挂一次全局布局回调不够：Chromium 的菜单经常在回调之后才把行填进来，
+        // 于是 menuRows 还是 0、菜单保持原生（实测“只有一项的菜单没变成玻璃”）。
+        // 这里改成有上限的轮询，行齐了立刻弹，最多等 ~400ms。
+        var attempts = 0
+        val presenter = object : Runnable {
+            override fun run() {
+                if (!popup.isShowing) return
+                attempts++
+                val listNow = findMenuList(content) ?: list0
+                val ready = runCatching { menuRows(listNow).isNotEmpty() }.getOrDefault(false)
+                if (!ready && attempts < 8) {
+                    content.postDelayed(this, 50L)
+                    return
                 }
-            )
+                runCatching { presentMenu(popup, ctx, content, listNow, anchor) }
+            }
         }
-        // 兜底：个别视图不再触发全局布局回调
-        runCatching {
-            content.postDelayed({ runCatching { presentMenu(popup, ctx, content, list0, anchor) } }, 120L)
-        }
+        content.post(presenter)
     }
 
     // ------------------------------------------------------------------ 改造
+
+    /** 内容里是否含目标 ListView（框架/Chromium 菜单）。 */
+    private fun isTargetMenuContent(content: View): Boolean {
+        var found = false
+        forEachView(content) { v ->
+            if (v is ListView) {
+                val cls = v.javaClass.name
+                if (cls.contains("MenuDropDownListView") ||
+                    cls.contains("KeyboardAccessibleListView")
+                ) {
+                    found = true
+                }
+            }
+        }
+        return found
+    }
+
+    /**
+     * 非 ListView 的弹窗（自动填充、文字选择栏等）：把所有「可点文字行」当成菜单项套玻璃。
+     */
+    private fun textMenuEntries(content: View): List<GlassMenuOverlay.Entry> {
+        val found = LinkedHashMap<View, String>()
+        forEachView(content) { v ->
+            if (v is TextView) {
+                val text = v.text?.toString()?.trim().orEmpty()
+                if (text.isNotEmpty()) {
+                    var target: View = v
+                    var parent = v.parent
+                    var guard = 0
+                    while (parent is View && guard++ < 8) {
+                        if (target.isClickable) break
+                        target = parent
+                        parent = parent.parent
+                    }
+                    if (target.isClickable) {
+                        found.putIfAbsent(target, text)
+                    }
+                }
+            }
+        }
+        if (found.size > 12) return emptyList()
+        return found.map { (view, label) ->
+            GlassMenuOverlay.Entry(
+                label = label,
+                enabled = view.isEnabled,
+                onClick = { runCatching { view.performClick() } },
+            )
+        }
+    }
+
+    private fun presentGenericMenu(
+        popup: PopupWindow,
+        content: View,
+        anchor: View?,
+        entries: List<GlassMenuOverlay.Entry>,
+    ): Boolean {
+        if (entries.isEmpty()) return false
+        val root = runCatching { anchor?.rootView ?: content.rootView }.getOrNull() ?: return false
+        val rootLocation = IntArray(2).also { root.getLocationOnScreen(it) }
+        val location = IntArray(2).also { content.getLocationOnScreen(it) }
+        val left = (location[0] - rootLocation[0]).toFloat().coerceIn(0f, root.width.toFloat())
+        val top = (location[1] - rootLocation[1]).toFloat().coerceIn(0f, root.height.toFloat())
+        val bounds = Rect(left, top, left, top)
+        val hostDecor = runCatching { content.rootView }.getOrNull()
+        hostDecor?.alpha = 0f
+        setHostInputEnabled(content, false)
+        openGlassMenu(
+            popup = popup,
+            ctx = content.context,
+            content = content,
+            root = root,
+            bounds = bounds,
+            entries = entries,
+            hostDecor = hostDecor,
+            snapshot = null,
+            rows = entries.size,
+        )
+        return true
+    }
 
     /**
      * 把宿主弹窗换成 **Miuix 柔光玻璃菜单**（1:1 复用 [GlassMenuOverlay]）。
@@ -381,16 +497,19 @@ class AppMenuHooks(private val module: XposedInterface) {
         val labels = rows.map { rowLabel(it) }
         // 只有「一行都读不到」或「所有行都没文字」才退回旧的重绘。
         // 之前要求 ≥2 行，像文本框的「自动填充」这种单行菜单会一直落到兜底样式 —— 看起来就是玻璃没了。
+        //
+        // ★ 这里**不能**把 popup 记成 presented：行是延迟填的（单行菜单常在第一次
+        //   global layout 时还是 0 行 / 空文字），120ms 兜底那次回调才是拿得到文字的时机。
+        //   记了 presented 就等于放弃后续重试，单行/短菜单会永久保持原生样式。
         if (rows.isEmpty() || labels.all { it.isBlank() }) {
             diag(content, "glass_fallback rows=${rows.size} labels=$labels")
-            synchronized(presentedPopups) { presentedPopups[popup] = true }
             return
         }
 
         val rootLocation = IntArray(2).also { root.getLocationOnScreen(it) }
         val location = IntArray(2).also { content.getLocationOnScreen(it) }
-        val left = (location[0] - rootLocation[0]).toFloat()
-        val top = (location[1] - rootLocation[1]).toFloat()
+        val left = (location[0] - rootLocation[0]).toFloat().coerceIn(0f, root.width.toFloat())
+        val top = (location[1] - rootLocation[1]).toFloat().coerceIn(0f, root.height.toFloat())
         // 锚点用宿主弹窗的**左上角这一个点**，不要整块矩形：Miuix 的弧线动画在
         // 「锚点被面板完全包住」时会把起点放在锚点中心，看起来就像从面板中间/右上冒出来。
         // 只改 WebView：左右保持原来的锚点，上下放到屏幕正中。
@@ -458,6 +577,9 @@ class AppMenuHooks(private val module: XposedInterface) {
         // 先藏宿主：整个 PopupDecorView（含单独的 PopupBackgroundView 底色层）都透明，
         // 只留下我们这层柔光玻璃。
         hostDecor?.alpha = 0f
+        // 宿主弹窗必须彻底失去输入/焦点：只设 alpha=0 的话它仍占着焦点，
+        // 输入法的 servedView 会一直停在菜单的 ListView 上，键盘就弹不出来 / 点不动。
+        setHostInputEnabled(content, false)
         synchronized(presentingPopups) { presentingPopups[popup] = true }
         // WebView 菜单不截背景：PixelCopy 会逼 WebView 重绘一帧，整页看起来就是闪一下。
         // 框架菜单用一次性快照做柔光玻璃的背景采样；WebView 菜单退回不透明玻璃（描边/阴影/动画都在）。
@@ -556,6 +678,7 @@ class AppMenuHooks(private val module: XposedInterface) {
             onDismiss = {
                 // 立刻收宿主弹窗：延迟收会被宿主的选中态当成「菜单被系统关掉」，
                 // 过几百毫秒又把菜单弹回来（就是「消失→出现」的来源）。
+                L.i("event=appmenu_host_dismiss showing=${popup.isShowing}")
                 runCatching { if (popup.isShowing) popup.dismiss() }
             },
             liveBackdropHost = null,
@@ -563,26 +686,48 @@ class AppMenuHooks(private val module: XposedInterface) {
         )
         if (!opened) {
             hostDecor?.alpha = 1f
+            setHostInputEnabled(content, true)
             return
         }
         synchronized(presentedPopups) { presentedPopups[popup] = true }
         diag(content, "glass rows=$rows bounds=$bounds snapshot=${snapshot != null}")
-        watchHostPopup(popup, overlay, content)
+        watchHostPopup(popup, overlay)
+    }
+
+    /** 把宿主弹窗的窗口输入/焦点打开或关掉（PopupWindow 的 setFocusable 在 show 后不生效）。 */
+    private fun setHostInputEnabled(content: View, enabled: Boolean) {
+        runCatching {
+            if (!enabled) content.clearFocus()
+            val decor = content.rootView
+            val lp = decor.layoutParams as? android.view.WindowManager.LayoutParams ?: return
+            val mask = android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            lp.flags = if (enabled) lp.flags and mask.inv() else lp.flags or mask
+            val wm = content.context.getSystemService(Context.WINDOW_SERVICE)
+                as? android.view.WindowManager
+            wm?.updateViewLayout(decor, lp)
+        }
     }
 
     /** 宿主弹窗被应用自己收掉时（选中、失焦、Activity 退出），覆盖层跟着收。 */
-    private fun watchHostPopup(popup: PopupWindow, overlay: GlassMenuOverlay, content: View) {
+    private fun watchHostPopup(popup: PopupWindow, overlay: GlassMenuOverlay) {
+        // ★ 用主线程 Handler，不用 content.postDelayed：宿主弹窗一 dismiss，content 就
+        //   detach，挂在它上面的延迟任务不会再执行 —— 覆盖层会永远留在「可触摸」状态。
         val tick = object : Runnable {
             override fun run() {
+                if (overlay.opening) {
+                    mainHandler.postDelayed(this, 100L)
+                    return
+                }
                 if (!overlay.showing) return
                 if (!popup.isShowing) {
                     overlay.dismiss(notify = false)
                     return
                 }
-                content.postDelayed(this, 300L)
+                mainHandler.postDelayed(this, 250L)
             }
         }
-        content.postDelayed(tick, 300L)
+        mainHandler.postDelayed(tick, 120L)
     }
 
     /** 执行宿主菜单项：优先走 ListView 的 item click（框架/Chromium 都靠它），再退回 View 点击。 */
@@ -633,25 +778,34 @@ class AppMenuHooks(private val module: XposedInterface) {
     // ------------------------------------------------------------------ 树遍历
 
     private fun findMenuList(root: View): ListView? {
+        // Chromium 的菜单里有两个 ListView：`menu_header`（空）和 `menu_list`（真正的项）。
+        // BFS 先撞到 header，之前的逻辑会把它当成菜单 → childCount=0 → 菜单一直保持原生。
+        // 这里按「id 是 menu_list / 有子项 / adapter 行数」打分，选真正的那个。
+        var best: ListView? = null
+        var bestScore = Int.MIN_VALUE
         var byRows: ListView? = null
-        var byClass: ListView? = null
         forEachView(root) { v ->
             if (v is ListView) {
-                if (byRows == null && rowCount(v) >= MIN_MENU_ROWS) byRows = v
-                // **不能只靠 adapter 行数**：`show()` 刚返回时 adapter 还没填
-                //（实测 rows=null、整棵子树都是 0x0），菜单会被整条跳过 ——
-                // 表现就是"有些右键菜单没被改"。类名对得上就先认下来：
-                // 后面每次布局还会再走一遍玻璃菜单，那时 adapter 与子项都齐了。
+                if (byRows == null && rowCount(v) >= 1) byRows = v
                 val cls = v.javaClass.name
-                if (byClass == null &&
-                    (cls.contains("MenuDropDownListView") ||
-                        cls.contains("KeyboardAccessibleListView"))
+                if (cls.contains("MenuDropDownListView") ||
+                    cls.contains("KeyboardAccessibleListView")
                 ) {
-                    byClass = v
+                    val idName = runCatching {
+                        v.resources.getResourceName(v.id)
+                    }.getOrNull().orEmpty()
+                    var score = rowCount(v)
+                    if (v.childCount > 0) score += 50
+                    if (idName.contains("menu_list")) score += 100
+                    if (idName.contains("menu_header")) score -= 100
+                    if (score > bestScore) {
+                        bestScore = score
+                        best = v
+                    }
                 }
             }
         }
-        return byRows ?: byClass
+        return best ?: byRows
     }
 
     private fun rowCount(list: ListView): Int =
@@ -697,6 +851,9 @@ class AppMenuHooks(private val module: XposedInterface) {
     private fun diag(content: View, note: String) {
         val n = diagCount.incrementAndGet()
         if (n > MAX_DIAG) return
+        runCatching {
+            L.i("event=appmenu_diag #$n $note pkg=${content.context.packageName}")
+        }
         runCatching {
             val ctx = content.context
             val f = File(ctx.cacheDir, LOG_NAME)

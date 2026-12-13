@@ -144,9 +144,18 @@ internal class GlassMenuOverlay(private val hostView: View) {
     private var windowManager: WindowManager? = null
     private var params: WindowManager.LayoutParams? = null
     private var owner: MenuLifecycleOwner? = null
-    private val main = Handler(Looper.getMainLooper())
-    private var releaseTouch: Runnable? = null
     private var destroyed = false
+    private val main = Handler(Looper.getMainLooper())
+    /** 当前窗口是否处于「可触摸」。用于 dismiss 的早退判断（见 [dismiss]）。 */
+    private var touchable = false
+
+    /** 淡出结束后收窗口的任务；open() 会撤掉它。 */
+    private var teardown: Runnable? = null
+    /**
+     * 首次 [open] 的 apply 是 post 出去的；这期间如果已经 [dismiss]，就不能再把
+     * showing 置回 true，否则会留下一个「看不见但吃掉触摸」的全屏窗口。
+     */
+    private var openPending = false
 
     /** 菜单被「点空白 / 返回」收起时通知调用方（AppMenu 用它把宿主的弹窗一起收掉）。 */
     private var dismissListener: (() -> Unit)? = null
@@ -162,6 +171,9 @@ internal class GlassMenuOverlay(private val hostView: View) {
 
     /** 宿主窗口还在不在。深浅模式切换会让 Activity 重建，旧实例随之失效。 */
     val alive: Boolean get() = !destroyed
+
+    /** 首次 open 的 showing=true 还没落到 Compose 上（见 [open] 的 post）。 */
+    val opening: Boolean get() = openPending && !destroyed
 
     /** 光标处（屏幕坐标）弹出菜单。 */
     fun open(x: Float, y: Float, list: List<Entry>): Boolean =
@@ -189,10 +201,14 @@ internal class GlassMenuOverlay(private val hostView: View) {
         backdrop = staticBackdrop ?: liveBackdropHost?.let { DecorBackdrop(it.rootView) }
         val attachedNow = composeView == null
         if (!ensureAttached()) return false
-        releaseTouch?.let { main.removeCallbacks(it) }
-        releaseTouch = null
         setTouchable(true)
-        val apply = {
+        openPending = true
+        teardown?.let { main.removeCallbacks(it) }
+        teardown = null
+        L.i("event=glassmenu_open attached=$attachedNow bounds=$bounds rows=${list.size}")
+        val apply = apply@{
+            if (!openPending) return@apply
+            openPending = false
             entries = list
             anchorRect = bounds
             // 面板落在屏幕右半边 → 从右缘起手；左半边 → 从左缘起手。
@@ -212,25 +228,32 @@ internal class GlassMenuOverlay(private val hostView: View) {
         return true
     }
 
-    /** 收起：让组件自己跑完 200ms 淡出 + spring 回缩，之后再把触摸让回去。 */
+    /** 收起：让组件自己跑完 200ms 淡出 + spring 回缩。 */
     fun dismiss() = dismiss(notify = true)
 
     /** @param notify 是否回调 [open] 传入的 onDismiss（点菜单项时传 false）。 */
     fun dismiss(notify: Boolean) {
-        if (!showing) return
+        // ★ 不能只看 showing：首次 open() 的 apply 是 post 出去的，如果在这之前就收到
+        //   dismiss，showing 还是 false；早退会让覆盖层永远停在「全屏可触摸」，
+        //   之后点任何输入框都弹不出键盘（用户实测：右键菜单弹一次后键盘就按不动）。
+        if (!showing && !touchable && !openPending) return
+        openPending = false
         showing = false
+        L.i("event=glassmenu_dismiss notify=$notify touchable=$touchable")
         if (notify && !dismissNotified) {
             dismissNotified = true
             runCatching { dismissListener?.invoke() }
         }
-        releaseTouch?.let { main.removeCallbacks(it) }
-        val runnable = Runnable {
-            setTouchable(false)
-            // 只让出触摸，**不销毁窗口**：销毁会让下一帧的宿主弹窗重新露出来，
-            // 看起来就是「消失→出现→消失」。窗口留着，下次 open 复用/替换。
+        // ★ 触摸要**立刻**让回去，不能等淡出结束：这层是全屏窗口，多留 260ms 就会
+        //   把用户紧接着点输入框的那一下吃掉。
+        setTouchable(false)
+        // 淡出（200ms）跑完就把整层窗口收掉：不留着，免得任何残留窗口挡住输入法/应用。
+        teardown?.let { main.removeCallbacks(it) }
+        val task = Runnable {
+            if (!showing) destroy()
         }
-        releaseTouch = runnable
-        main.postDelayed(runnable, RELEASE_TOUCH_MS)
+        teardown = task
+        main.postDelayed(task, 260L)
     }
 
     /** 点了某一项：先收菜单，再执行动作（宿主操作栏的动画不会被菜单挡着）。 */
@@ -243,17 +266,26 @@ internal class GlassMenuOverlay(private val hostView: View) {
     fun destroy() {
         if (destroyed) return
         destroyed = true
-        releaseTouch?.let { main.removeCallbacks(it) }
-        releaseTouch = null
+        openPending = false
+        teardown?.let { main.removeCallbacks(it) }
+        teardown = null
+        // ★ 销毁时宿主弹窗可能还开着（且被我们设成 alpha=0）。不回调的话，那层透明
+        //   但可聚焦的 PopupWindow 会一直留在窗口栈里，把应用后面的输入/触摸全挡住。
+        if (!dismissNotified) {
+            dismissNotified = true
+            runCatching { dismissListener?.invoke() }
+        }
         val view = composeView ?: return
         composeView = null
         showing = false
+        touchable = false
         runCatching { windowManager?.removeViewImmediate(view) }
         windowManager = null
         params = null
         runCatching { hostView.removeOnAttachStateChangeListener(detachListener) }
         owner?.destroy()
         owner = null
+        L.i("event=glassmenu_destroy")
     }
 
     private fun ensureAttached(): Boolean {
@@ -269,9 +301,11 @@ internal class GlassMenuOverlay(private val hostView: View) {
         val layout = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            // SUB_PANEL 的层级**高于** TYPE_APPLICATION_PANEL（宿主右键弹窗用的就是它），
-            // 否则宿主弹窗会压在这层上面：既挡住玻璃面板，也把 hover / 点击全吃掉。
-            WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL,
+            // 必须用 PANEL，不能用 SUB_PANEL：输入法（小米输入法）的输入窗口也是
+            // SUB_PANEL 层级，我们的全屏窗口后加就会压在键盘上面 —— 表现就是
+            // “右键菜单弹过一次后键盘点不动”。PANEL 在输入法之下；宿主右键弹窗也是
+            // PANEL，但我们的窗口是后加的，仍然在它上面。
+            WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -307,17 +341,16 @@ internal class GlassMenuOverlay(private val hostView: View) {
     private fun setTouchable(touchable: Boolean) {
         val view = composeView ?: return
         val layout = params ?: return
+        if (this.touchable == touchable) return
+        this.touchable = touchable
+        L.i("event=glassmenu_touchable value=$touchable")
         layout.flags = if (touchable) {
             layout.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         } else {
             layout.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }
         runCatching { windowManager?.updateViewLayout(view, layout) }
-    }
-
-    private companion object {
-        /** 淡出 200ms（`GlassMotion.arcFade(false)`）；过了这级台阶面板已经透明，可以让出触摸。 */
-        const val RELEASE_TOUCH_MS = 260L
+            .onFailure { L.w("event=glassmenu_touch_update_failed msg=${it.message}") }
     }
 
     /**

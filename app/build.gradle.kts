@@ -31,8 +31,8 @@ android {
         minSdk = 35
         targetSdk = 37
         // versionCode 用 major*10000 + minor*10 + patch，便于后续按语义递增
-        versionCode = 10022
-        versionName = "1.2.2"
+        versionCode = 10023
+        versionName = "1.2.3"
     }
 
     signingConfigs {
