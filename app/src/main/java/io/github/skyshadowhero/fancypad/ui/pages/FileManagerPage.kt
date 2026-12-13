@@ -65,22 +65,61 @@ fun FileManagerPage(
                         uiState.save { e -> e.putBoolean(PrefKeys.FILEMGR_ENABLED, checked) }
                     },
                     title = "启用键鼠适配",
-                    summary = "悬停/按下遮罩（颜色与侧栏同步）、右键操作菜单、Ctrl/Shift 多选一起生效；" +
-                        "触摸路径不变。需把文件管理器加进作用域并强停一次",
+                    summary = "鼠标/触控板操作，触摸不变",
                 )
             }
         }
 
         item {
-            Card {
-                val count = runCatching {
-                    uiState.fileMgrMenuItems.split(",").count { it.isNotBlank() }
-                }.getOrDefault(0)
-                ArrowPreference(
-                    title = "右键菜单内容",
-                    summary = "已启用 $count 项（打开/复制/剪切/重命名/删除…）",
-                    onClick = onOpenMenuConfig,
-                )
+            // 总开关关掉时所有子项隐藏：没有作用对象时留着只会让人误以为改了有用。
+            AnimatedVisibility(visible = uiState.fileMgrEnabled) {
+                Card {
+                    SwitchPreference(
+                        checked = uiState.fileMgrRightClick,
+                        onCheckedChange = { checked ->
+                            uiState.fileMgrRightClick = checked
+                            uiState.save { e -> e.putBoolean(PrefKeys.FILEMGR_RIGHT_CLICK, checked) }
+                        },
+                        title = "右键菜单",
+                        summary = "右键弹出操作菜单",
+                    )
+                    SwitchPreference(
+                        checked = uiState.fileMgrModifierSelect,
+                        onCheckedChange = { checked ->
+                            uiState.fileMgrModifierSelect = checked
+                            uiState.save { e ->
+                                e.putBoolean(PrefKeys.FILEMGR_MODIFIER_SELECT, checked)
+                            }
+                        },
+                        title = "Shift/Ctrl + 点击选择",
+                        summary = "按住修饰键点击多项",
+                    )
+                    SwitchPreference(
+                        checked = uiState.fileMgrHover,
+                        onCheckedChange = { checked ->
+                            uiState.fileMgrHover = checked
+                            uiState.save { e -> e.putBoolean(PrefKeys.FILEMGR_HOVER, checked) }
+                        },
+                        title = "鼠标悬浮效果",
+                        summary = "遮罩与图标跟随",
+                    )
+                }
+            }
+        }
+
+        item {
+            AnimatedVisibility(visible = uiState.fileMgrEnabled) {
+                Card {
+                    val count = runCatching {
+                        uiState.fileMgrMenuItems.split(",").count { it.isNotBlank() }
+                    }.getOrDefault(0)
+                    ArrowPreference(
+                        title = "右键菜单内容",
+                        summary = "已启用 $count 项（打开/复制/剪切/重命名/删除…）",
+                        enabled = uiState.fileMgrRightClick,
+                        onClick = onOpenMenuConfig,
+                    )
+                }
             }
         }
     }

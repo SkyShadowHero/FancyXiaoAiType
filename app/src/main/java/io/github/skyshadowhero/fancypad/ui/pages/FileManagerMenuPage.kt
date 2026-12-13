@@ -27,14 +27,14 @@ fun FileManagerMenuPage(
     scaffoldPadding: PaddingValues,
 ) {
     val actions = listOf(
-        MenuEntry("open", "打开", "退出多选并打开这一项"),
-        MenuEntry("copy", "复制", "宿主的复制（在「更多」里，自动展开后再点）"),
-        MenuEntry("send", "发送", "宿主的发送"),
-        MenuEntry("move", "移动", "宿主的移动"),
-        MenuEntry("delete", "删除", "宿主的删除（回收站 / 确认框由宿主处理）"),
-        MenuEntry("rename", "重命名", "宿主的重命名（在「更多」里）"),
-        MenuEntry("detail", "详情", "宿主的详情（在「更多」里）"),
-        MenuEntry("more", "更多", "展开宿主自己的二级菜单"),
+        MenuEntry("open", "打开", "退出多选并打开"),
+        MenuEntry("copy", "复制", "复制所选"),
+        MenuEntry("send", "发送", "发送所选"),
+        MenuEntry("move", "移动", "移动所选"),
+        MenuEntry("delete", "删除", "删除所选"),
+        MenuEntry("rename", "重命名", "重命名所选"),
+        MenuEntry("detail", "详情", "查看文件详情"),
+        MenuEntry("more", "更多", "展开宿主二级菜单"),
     )
     val selected = uiState.fileMgrMenuItems
         .split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()

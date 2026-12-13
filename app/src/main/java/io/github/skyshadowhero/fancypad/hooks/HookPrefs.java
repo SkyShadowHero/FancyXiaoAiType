@@ -80,12 +80,16 @@ public final class HookPrefs {
     private static volatile boolean fileManagerEnabled = PrefKeys.FILEMGR_ENABLED_DEFAULT;
     /** 右键菜单显示的操作（逗号分隔）。 */
     private static volatile String fileManagerMenuItems = PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT;
+    /** 子开关：右键操作菜单。 */
+    private static volatile boolean fileManagerRightClick = PrefKeys.FILEMGR_SUB_DEFAULT;
+    /** 子开关：Shift / Ctrl + 左键多选。 */
+    private static volatile boolean fileManagerModifierSelect = PrefKeys.FILEMGR_SUB_DEFAULT;
+    /** 子开关：鼠标悬浮遮罩与图标跟随。 */
+    private static volatile boolean fileManagerHover = PrefKeys.FILEMGR_SUB_DEFAULT;
     /** 随手写总开关（system_server 与 com.xiaomi.type 两个进程都读）。 */
     private static volatile boolean stylusEnabled = false;
     /** 是否显示随手写操作工具栏；关闭不影响识别。 */
     private static volatile boolean stylusToolbarEnabled = false;
-    /** 停笔识别延迟（毫秒）：停笔多久之后把攒下的笔迹送去识别。 */
-    private static volatile float stylusDelayMs = PrefKeys.STYLUS_DELAY_DEFAULT;
     /** 让小爱进入随手写白名单；由用户显式开启。 */
     private static volatile boolean stylusWhitelist = false;
     /** 是否显示笔迹（输入法进程的画布用）。 */
@@ -265,6 +269,21 @@ public final class HookPrefs {
         } catch (Throwable ignored) {
         }
         try {
+            fileManagerRightClick = p.getBoolean(
+                    PrefKeys.FILEMGR_RIGHT_CLICK, PrefKeys.FILEMGR_SUB_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            fileManagerModifierSelect = p.getBoolean(
+                    PrefKeys.FILEMGR_MODIFIER_SELECT, PrefKeys.FILEMGR_SUB_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            fileManagerHover = p.getBoolean(
+                    PrefKeys.FILEMGR_HOVER, PrefKeys.FILEMGR_SUB_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
             String stored = p.getString(
                     PrefKeys.FILEMGR_MENU_ITEMS, PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT);
             // 不再做「历史默认值 → 新默认值」的迁移：
@@ -282,10 +301,6 @@ public final class HookPrefs {
         }
         try {
             stylusToolbarEnabled = p.getBoolean(PrefKeys.STYLUS_TOOLBAR_ENABLED, false);
-        } catch (Throwable ignored) {
-        }
-        try {
-            stylusDelayMs = p.getFloat(PrefKeys.STYLUS_DELAY_MS, PrefKeys.STYLUS_DELAY_DEFAULT);
         } catch (Throwable ignored) {
         }
         try {
@@ -517,11 +532,6 @@ public final class HookPrefs {
     }
 
 
-    /** 停笔后触发识别的延迟（毫秒，clamp 到输入法自己的 50~1000 量程）。 */
-    public static float stylusDelayMs() {
-        return stylusDelayMs;
-    }
-
     /**
      * 让小爱进入随手写白名单（system_server 侧两个「声明」hook）。
      *
@@ -611,5 +621,18 @@ public final class HookPrefs {
         return fileManagerMenuItems;
     }
 
+    /** 子开关：右键操作菜单。 */
+    public static boolean fileManagerRightClick() {
+        return fileManagerRightClick;
+    }
 
+    /** 子开关：Shift / Ctrl + 左键多选。 */
+    public static boolean fileManagerModifierSelect() {
+        return fileManagerModifierSelect;
+    }
+
+    /** 子开关：鼠标悬浮遮罩与图标跟随。 */
+    public static boolean fileManagerHover() {
+        return fileManagerHover;
+    }
 }

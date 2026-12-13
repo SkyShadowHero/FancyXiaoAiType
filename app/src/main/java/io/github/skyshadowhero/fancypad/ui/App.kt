@@ -157,6 +157,9 @@ class AppUiState {
     // ---- 文件管理器键鼠（作用域 com.android.fileexplorer，全部默认关闭）----
     var fileMgrEnabled by mutableStateOf(PrefKeys.FILEMGR_ENABLED_DEFAULT)
     var fileMgrMenuItems by mutableStateOf(PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT)
+    var fileMgrRightClick by mutableStateOf(PrefKeys.FILEMGR_SUB_DEFAULT)
+    var fileMgrModifierSelect by mutableStateOf(PrefKeys.FILEMGR_SUB_DEFAULT)
+    var fileMgrHover by mutableStateOf(PrefKeys.FILEMGR_SUB_DEFAULT)
 
     // ---- 随手写（触控笔手写，作用域 com.xiaomi.type）----
     // 「随手写」= AOSP Android 14+ 的触控笔手写：笔直接在输入框上写字、笔迹转文字上屏，
@@ -165,7 +168,6 @@ class AppUiState {
     // 系统因此从不把手写会话交给它。
     var stylusEnabled by mutableStateOf(false)
     var stylusToolbarEnabled by mutableStateOf(false)
-    var stylusDelayMs by mutableStateOf(PrefKeys.STYLUS_DELAY_DEFAULT)
 
     // ---- 笔迹显示（画布挂在框架的手写窗口里，满宽一条横带、跟着落笔点走）----
     var stylusInkEnabled by mutableStateOf(false)
@@ -558,6 +560,15 @@ private fun loadConfigInto(uiState: AppUiState) {
     uiState.fileMgrMenuItems = p.runCatching {
         getString(PrefKeys.FILEMGR_MENU_ITEMS, PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT)
     }.getOrNull().orEmpty().ifEmpty { PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT }
+    uiState.fileMgrRightClick = p.runCatching {
+        getBoolean(PrefKeys.FILEMGR_RIGHT_CLICK, PrefKeys.FILEMGR_SUB_DEFAULT)
+    }.getOrDefault(PrefKeys.FILEMGR_SUB_DEFAULT)
+    uiState.fileMgrModifierSelect = p.runCatching {
+        getBoolean(PrefKeys.FILEMGR_MODIFIER_SELECT, PrefKeys.FILEMGR_SUB_DEFAULT)
+    }.getOrDefault(PrefKeys.FILEMGR_SUB_DEFAULT)
+    uiState.fileMgrHover = p.runCatching {
+        getBoolean(PrefKeys.FILEMGR_HOVER, PrefKeys.FILEMGR_SUB_DEFAULT)
+    }.getOrDefault(PrefKeys.FILEMGR_SUB_DEFAULT)
     uiState.appMenuWebviewEnabled = p.runCatching {
         getBoolean(PrefKeys.APPMENU_WEBVIEW_ENABLED, false)
     }.getOrDefault(false)
@@ -582,9 +593,6 @@ private fun loadConfigInto(uiState: AppUiState) {
     uiState.stylusToolbarEnabled = p.runCatching {
         getBoolean(PrefKeys.STYLUS_TOOLBAR_ENABLED, false)
     }.getOrDefault(false)
-    uiState.stylusDelayMs = p.runCatching {
-        getFloat(PrefKeys.STYLUS_DELAY_MS, PrefKeys.STYLUS_DELAY_DEFAULT)
-    }.getOrDefault(PrefKeys.STYLUS_DELAY_DEFAULT)
     uiState.stylusWhitelist = p.runCatching { getBoolean(PrefKeys.STYLUS_WHITELIST, false) }
         .getOrDefault(false)
 

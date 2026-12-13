@@ -267,7 +267,9 @@ class FileManagerHooks(private val module: XposedInterface) {
             .intercept { chain ->
                 val rv = chain.getThisObject() as? ViewGroup
                 val ev = chain.getArg(0) as? MotionEvent
-                if (rv != null && ev != null && isRecyclerView(rv) && HookPrefs.fileManagerEnabled()) {
+                if (rv != null && ev != null && isRecyclerView(rv) &&
+                    HookPrefs.fileManagerEnabled() && HookPrefs.fileManagerHover()
+                ) {
                     runCatching { trackHover(rv, ev) }
                 }
                 chain.proceed()
@@ -291,7 +293,7 @@ class FileManagerHooks(private val module: XposedInterface) {
             .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
             .intercept { chain ->
                 val result = chain.proceed()
-                if (HookPrefs.fileManagerEnabled()) {
+                if (HookPrefs.fileManagerEnabled() && HookPrefs.fileManagerHover()) {
                     runCatching {
                         val v = chain.getThisObject() as? ViewGroup
                         val canvas = chain.getArg(0) as? Canvas
@@ -431,7 +433,8 @@ class FileManagerHooks(private val module: XposedInterface) {
                     "button=${ev.buttonState} meta=${ev.metaState} raw=${ev.rawX},${ev.rawY}"
             }
         }
-        trackPressed(rv, ev)
+        // 悬浮效果（遮罩 / 按下层 / 图标跟随）由子开关单独控制。
+        if (HookPrefs.fileManagerHover()) trackPressed(rv, ev)
 
         if (swallowed[rv] == true) {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
@@ -453,12 +456,13 @@ class FileManagerHooks(private val module: XposedInterface) {
         statDown++
         if (statDown <= 3 || statDown % 20 == 0) flushStats()
 
-        val right = (ev.buttonState and MotionEvent.BUTTON_SECONDARY) != 0
+        val right = (ev.buttonState and MotionEvent.BUTTON_SECONDARY) != 0 &&
+            HookPrefs.fileManagerRightClick()
         val ctrl = (ev.metaState and android.view.KeyEvent.META_CTRL_ON) != 0
         val shift = (ev.metaState and android.view.KeyEvent.META_SHIFT_ON) != 0
-        if (!right && !ctrl && !shift) return false
-        if (right && !ctrl && !shift && !HookPrefs.fileManagerEnabled()) return false
-        if ((ctrl || shift) && !HookPrefs.fileManagerEnabled()) return false
+        val modifierSelect = (ctrl || shift) && HookPrefs.fileManagerModifierSelect()
+        if (!right && !modifierSelect) return false
+        if (!HookPrefs.fileManagerEnabled()) return false
 
         val child = findChildUnder(rv, ev.x, ev.y)
 

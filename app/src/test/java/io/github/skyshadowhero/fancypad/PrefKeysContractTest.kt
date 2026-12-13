@@ -133,7 +133,6 @@ class PrefKeysContractTest {
             PrefKeys.APPMENU_PADDING_V_MAX,
         ),
         // 随手写
-        Range("stylus_delay", PrefKeys.STYLUS_DELAY_MIN, PrefKeys.STYLUS_DELAY_DEFAULT, PrefKeys.STYLUS_DELAY_MAX),
         Range(
             "stylus_ink_width",
             PrefKeys.STYLUS_INK_WIDTH_MIN, PrefKeys.STYLUS_INK_WIDTH_DEFAULT, PrefKeys.STYLUS_INK_WIDTH_MAX,

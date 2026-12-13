@@ -45,7 +45,6 @@ import io.github.skyshadowhero.fancypad.ui.state.hex
  * **一、随手写本身**（输入法进程，作用域 `com.xiaomi.type`）
  * - [PrefKeys.STYLUS_ENABLED]：笔迹要不要真的处理（补 AOSP 的四个 stylus 回调）
  * - [PrefKeys.STYLUS_TOOLBAR_ENABLED]：是否显示可拖动操作工具栏
- * - [PrefKeys.STYLUS_DELAY_MS]：停笔多久后送识别（系统笔引擎那条路用）
  *
  * **二、笔迹显示**（同一进程，纯附加能力：关掉只影响看得见与否，不影响识别）
  * - [PrefKeys.STYLUS_INK_ENABLED]：画不画笔迹
@@ -91,29 +90,6 @@ fun StylusPage(
                     title = "随手写（触控笔手写）",
                     summary = "笔直接在输入框上写字，笔迹转文字上屏",
                 )
-                // 依赖项跟随总开关显隐：总开关关掉时这些参数没有作用对象，
-                // 留在界面上只会让人误以为改了有用（与「平行窗口」页同一处理）。
-                AnimatedVisibility(visible = uiState.stylusEnabled) {
-                    Column {
-                        DpSlider(
-                            title = "停笔识别延迟",
-                            summary = "停笔多久后出字，默认 " +
-                                "${PrefKeys.STYLUS_DELAY_DEFAULT.toInt()} 毫秒",
-                            value = uiState.stylusDelayMs,
-                            range = PrefKeys.STYLUS_DELAY_MIN..PrefKeys.STYLUS_DELAY_MAX,
-                            keyPoint = PrefKeys.STYLUS_DELAY_DEFAULT,
-                            unit = "毫秒",
-                            stepDp = 100f,
-                            onValueChange = { v -> uiState.stylusDelayMs = v },
-                            onCommit = {
-                                uiState.save { e ->
-                                    e.putFloat(PrefKeys.STYLUS_DELAY_MS, uiState.stylusDelayMs)
-                                }
-                            },
-                            commitGuard = { uiState.loaded },
-                        )
-                    }
-                }
             }
         }
 

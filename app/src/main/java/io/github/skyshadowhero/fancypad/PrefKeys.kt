@@ -625,6 +625,18 @@ object PrefKeys {
     /** 全部默认关闭：这一域会改变宿主交互，必须用户逐项打开。 */
     const val FILEMGR_ENABLED_DEFAULT = false
 
+    /** 子开关：右键操作菜单（默认开；总开关打开后生效）。 */
+    const val FILEMGR_RIGHT_CLICK = "filemgr_right_click"
+
+    /** 子开关：Shift / Ctrl + 左键多选（默认开）。 */
+    const val FILEMGR_MODIFIER_SELECT = "filemgr_modifier_select"
+
+    /** 子开关：鼠标悬浮遮罩与图标跟随（默认开）。 */
+    const val FILEMGR_HOVER = "filemgr_hover"
+
+    /** 三个子开关的默认值：总开关打开时保持原有"全开"行为。 */
+    const val FILEMGR_SUB_DEFAULT = true
+
     // ==================================================================
     // FancyPad：一镜到底（HyperViewScale）
     //
@@ -674,21 +686,6 @@ object PrefKeys {
 
     /** 是否显示搜狗样式的可拖动操作工具栏（默认关闭）；关闭不影响识别与文字上屏。 */
     const val STYLUS_TOOLBAR_ENABLED = "stylus_toolbar_enabled"
-
-    /**
-     * 停笔后触发识别的延迟（毫秒）。
-     *
-     * 输入法自己的 `handwriting_recognition_delay` 量程是 50~1000（默认 500）；
-     * 我们这边由 `StylusImeHooks.recognizeDelayMs()` 统一夹取（50~5000），**界面放开 300~2000**。
-     *
-     * 上限特意开到 2000：延迟太短就会在**笔画之间**（比如写完「氵」的间隔）把笔迹送出去 ——
-     * 真机反馈的"字还没写完就被中断然后出字了"有一部分就是这个，得能把它调得更长。
-     */
-    const val STYLUS_DELAY_MS = "stylus_delay_ms"
-
-    const val STYLUS_DELAY_MIN = 300f
-    const val STYLUS_DELAY_MAX = 2000f
-    const val STYLUS_DELAY_DEFAULT = 500f
 
     /**
      * **让小爱进入系统的「随手写白名单」**（默认关闭）。

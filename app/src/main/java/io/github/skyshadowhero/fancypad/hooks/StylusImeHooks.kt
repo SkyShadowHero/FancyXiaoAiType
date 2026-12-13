@@ -2008,8 +2008,8 @@ class StylusImeHooks(private val module: XposedModule) {
         }
     }
 
-    private fun recognizeDelayMs(): Long =
-        HookPrefs.stylusDelayMs().toLong().coerceIn(50L, 5000L)
+    /** 停笔后送识别的时间：固定 500ms（与搜狗一致，也是原来的默认值）。 */
+    private fun recognizeDelayMs(): Long = STYLUS_RECOGNIZE_DELAY_MS
 
     /** 搜狗固定为 500ms；会话结束时 [endSession] 会立刻补做尚未触发的识别。 */
     private fun sessionTimeoutMs(): Long = STYLUS_SESSION_TIMEOUT_MS
@@ -2587,6 +2587,8 @@ class StylusImeHooks(private val module: XposedModule) {
 
     private companion object {
         const val CLS_MI_IME = "com.mi.ime.MiInputMethodService"
+        /** 停笔后送识别的固定延迟（毫秒）：原默认值，与搜狗一致。 */
+        const val STYLUS_RECOGNIZE_DELAY_MS = 500L
         /** Compose PopupLayout；0.2.1448 上悬浮键盘工具栏的独立窗口宿主。 */
         const val CLS_COMPOSE_POPUP = "w2.p"
         const val EXTRA_HANDWRITING_SUPPORTED =
