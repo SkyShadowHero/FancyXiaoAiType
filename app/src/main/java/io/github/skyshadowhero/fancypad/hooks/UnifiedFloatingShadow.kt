@@ -103,8 +103,8 @@ internal object UnifiedFloatingShadow {
      *
      * 1. **窗口类型**：Compose Popup 固定用 `TYPE_APPLICATION_SUB_PANEL`，PopupWindow 用
      *    `TYPE_APPLICATION_PANEL`；键盘本体是 `TYPE_INPUT_METHOD`（20xx），天然被排除。
-     * 2. **真实尺寸**：窗口第一次量出宽高时再按形状分流 —— 宽而扁的是候选条，接近悬浮
-     *    工具栏比例的才是工具栏。
+     * 2. **来源 + 尺寸**：`PopupWindow` 的窗口归候选条（由 `observeCandidate` 显式登记），
+     *    其余 Compose Popup 第一次量出宽高时按工具栏形状认。宽高比分不开两者，见 [classify]。
      *
      * 判不出来的一律不碰：宁可少一层阴影，也不能给无关窗口画上去。尺寸与类名会进日志，
      * 真出偏差时看日志就能补规则，而不是重新解包一次输入法。
@@ -201,21 +201,32 @@ internal object UnifiedFloatingShadow {
         prepareToolbarSurface(host)
     }
 
-    /** 只有悬浮工具栏和候选条这两种形状能从尺寸上区分开，其余窗口返回 null 放过。 */
+    /**
+     * 只在「不是候选条」的窗口里判工具栏；其余返回 null 放过。
+     *
+     * ★ 不能再用宽高比区分工具栏和候选条：展开态工具栏是 52dp 高、宽度接近键盘宽
+     *   （宽高比 ≈8~12），候选条也是又宽又扁（≈4~12），两者比例重叠。早先按
+     *   `aspect <= 3.0` 卡工具栏，结果**展开态工具栏全部落到候选条分支**：
+     *   阴影变成独立伴随窗口（拖动晚一帧）、圆角读的是候选窗口的值（改工具栏圆角无反应）。
+     *   只有 mini 收起态（63×48，比例 1.3）碰巧判对。
+     *
+     * 现在按窗口来源分：
+     * - `PopupWindow` 的窗口（`PopupDecorView`）：只认候选条形状。注意这里不能直接返回
+     *   null —— `showAtLocation` 内部先 `addView`（此时尺寸为 0，登记为 UNRESOLVED），
+     *   之后才轮到 [observeCandidate] 显式登记，而后者会被 `pendingWindows` 挡掉，
+     *   真正判型的仍是这里；
+     * - 其余（输入法自己的 Compose Popup，即 `w2.p` 那套悬浮工具栏）：形状像工具栏就认，
+     *   不再卡宽高比 —— 展开态工具栏又宽又扁，与候选条比例重叠，见上面说明。
+     */
     private fun classify(host: View): Kind? {
-        if (matchesShape(host, Kind.TOOLBAR)) return Kind.TOOLBAR
-        if (matchesShape(host, Kind.CANDIDATE)) return Kind.CANDIDATE
+        if (host.javaClass.name.contains("PopupDecorView")) {
+            return if (matchesShape(host, Kind.CANDIDATE)) Kind.CANDIDATE else null
+        }
+        if (looksLikeFloatingToolbar(host, host.width, host.height)) return Kind.TOOLBAR
         return null
     }
 
-    /**
-     * 形状判据。两者互斥，只看宽高比例 —— 类名和 tag 每次发版都会变，尺寸比例不会：
-     *
-     * - 工具栏：接近键盘上那条拖拽条的比例（1.15~3.0），窄到全宽之间都可能；
-     * - 候选条：明显更扁（3.5 以上），高度不超过一行半字。
-     *
-     * 3.0~3.5 这段故意留空：判不准就不画，等真机日志给出实测尺寸再补。
-     */
+    /** 形状判据：工具栏看 [looksLikeFloatingToolbar]，候选条只看「扁 + 不太高」。 */
     private fun matchesShape(host: View, kind: Kind): Boolean {
         val dm = host.resources.displayMetrics
         val density = dm.density.takeIf { it > 0f } ?: return false
@@ -223,8 +234,7 @@ internal object UnifiedFloatingShadow {
         val heightDp = host.height / density
         val aspect = host.width.toFloat() / host.height.coerceAtLeast(1)
         return when (kind) {
-            Kind.TOOLBAR -> looksLikeFloatingToolbar(host, host.width, host.height) &&
-                aspect <= TOOLBAR_MAX_ASPECT
+            Kind.TOOLBAR -> looksLikeFloatingToolbar(host, host.width, host.height)
             Kind.CANDIDATE -> heightDp <= CANDIDATE_MAX_HEIGHT_DP &&
                 widthDp >= CANDIDATE_MIN_WIDTH_DP &&
                 aspect >= CANDIDATE_MIN_ASPECT
@@ -897,11 +907,8 @@ internal object UnifiedFloatingShadow {
     /** 候选条判型下限：再窄就不像候选条了（小菜单、提示气泡会被排除）。 */
     private const val CANDIDATE_MIN_WIDTH_DP = 160f
 
-    /** 候选条至少这么扁（宽 / 高）；工具栏在这条线上方，见 [TOOLBAR_MAX_ASPECT]。 */
+    /** 候选条至少这么扁（宽 / 高）；工具栏不走这条（见 [classify]）。 */
     private const val CANDIDATE_MIN_ASPECT = 3.5f
-
-    /** 工具栏宽高比上限；更扁的就该走候选条判据，两条规则因此互斥。 */
-    private const val TOOLBAR_MAX_ASPECT = 3.0f
 
     /**
      * 面板类窗口：`TYPE_APPLICATION_PANEL`(1000) 到 `TYPE_APPLICATION_ATTACHED_DIALOG`(1003)。
