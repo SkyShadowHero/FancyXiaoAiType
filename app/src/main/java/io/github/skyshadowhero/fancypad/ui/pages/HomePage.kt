@@ -90,6 +90,8 @@ fun HomePage(
                 staleCount = running.count {
                     it.state == io.github.libxposed.service.HookedTarget.State.STALE
                 },
+                updateAvailable = uiState.updateAvailable,
+                latestVersionTag = uiState.latestRelease?.tag,
             )
         }
 
@@ -114,6 +116,8 @@ private fun HomeStatusCard(
     scopeCount: Int,
     runningCount: Int,
     staleCount: Int,
+    updateAvailable: Boolean = false,
+    latestVersionTag: String? = null,
 ) {
     // connecting 时保持中性色，避免每次进入都先闪一下红再变绿
     val statusSurface = when {
@@ -143,7 +147,7 @@ private fun HomeStatusCard(
     ) {
         HomeStatusCardContent(
             connecting, healthy, statusAccent, primaryText, secondaryText,
-            statusText, staleCount,
+            statusText, staleCount, updateAvailable, latestVersionTag,
         )
     }
 }
@@ -157,6 +161,8 @@ private fun HomeStatusCardContent(
     secondaryText: Color,
     statusText: String,
     staleCount: Int,
+    updateAvailable: Boolean,
+    latestVersionTag: String?,
 ) {
     if (connecting) {
         // 还在等 LSPosed 服务绑定：中性提示，不做「未激活」的判断
@@ -223,6 +229,15 @@ private fun HomeStatusCardContent(
             Text(if (healthy) "工作中" else "未工作", style = DsTheme.textStyles.headline, color = primaryText)
             Spacer(Modifier.height(4.dp))
             Text("版本：${BuildConfig.VERSION_NAME}", style = DsTheme.textStyles.body1, color = primaryText)
+            if (updateAvailable && latestVersionTag != null) {
+                // 版本号下面直接提示有更新（颜色与状态色同系，稍暗一档保证可读）。
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "有新版本 $latestVersionTag 可用",
+                    style = DsTheme.textStyles.footnote1,
+                    color = Color(0xFF178A4C),
+                )
+            }
             Spacer(Modifier.height(16.dp))
             Text(if (healthy) "LSPosed" else "LSPosed 未连接", style = DsTheme.textStyles.body1, color = primaryText)
             Text(statusText, style = DsTheme.textStyles.footnote1, color = secondaryText)
@@ -242,6 +257,7 @@ private fun HomeStatusCardContent(
         ) {
             StatusMark(
                 healthy = healthy,
+                updateAvailable = updateAvailable,
                 color = accent,
                 modifier = Modifier.align(Alignment.BottomEnd).offset(x = 44.dp, y = 44.dp),
             )
@@ -249,11 +265,39 @@ private fun HomeStatusCardContent(
     }
 }
 
+/**
+ * 状态圆环 + 中央标记。
+ *
+ * - 正常：勾
+ * - 未激活：叉
+ * - 有可用更新：感叹号（颜色沿用状态色，不额外变色）
+ */
 @Composable
-private fun StatusMark(healthy: Boolean, color: Color, modifier: Modifier = Modifier) {
+private fun StatusMark(
+    healthy: Boolean,
+    color: Color,
+    updateAvailable: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
     Canvas(modifier.size(104.dp)) {
         val strokeWidth = size.minDimension * 0.105f
         drawCircle(color = color, style = Stroke(width = strokeWidth))
+        if (updateAvailable && healthy) {
+            // 感叹号：竖条 + 下方圆点。
+            drawLine(
+                color = color,
+                start = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.27f),
+                end = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.58f),
+                strokeWidth = strokeWidth,
+                cap = StrokeCap.Round,
+            )
+            drawCircle(
+                color = color,
+                radius = strokeWidth * 0.62f,
+                center = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.73f),
+            )
+            return@Canvas
+        }
         val mark = Path().apply {
             if (healthy) {
                 moveTo(size.width * 0.25f, size.height * 0.52f)

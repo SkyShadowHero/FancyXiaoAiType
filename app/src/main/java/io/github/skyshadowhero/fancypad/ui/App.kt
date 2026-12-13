@@ -12,9 +12,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
+import io.github.skyshadowhero.fancypad.BuildConfig
 import io.github.skyshadowhero.fancypad.L
 import io.github.skyshadowhero.fancypad.PrefKeys
 import io.github.skyshadowhero.fancypad.RemoteConfig
+import io.github.skyshadowhero.fancypad.data.ReleaseInfo
+import io.github.skyshadowhero.fancypad.data.UpdateCheckResult
+import io.github.skyshadowhero.fancypad.data.UpdateRepository
 import io.github.libxposed.service.HookedTarget
 import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
@@ -214,6 +218,13 @@ class AppUiState {
      */
     var scopeKnown by mutableStateOf(false)
 
+    // ---- 自动更新提醒 ----
+    /** 后台检查到 GitHub 上有比当前版本新的 release。 */
+    var updateAvailable by mutableStateOf(false)
+
+    /** 发现的新版本（没有更新时为 null）。 */
+    var latestRelease by mutableStateOf<ReleaseInfo?>(null)
+
     /**
      * 统一保存入口：装载完成前直接丢弃写入。
      * 这样即使界面先渲染（显示默认值），也不会把默认值写回、覆盖已保存的设置。
@@ -294,6 +305,22 @@ fun App(padding: PaddingValues = PaddingValues(0.dp)) {
                 refreshRuntimeState(uiState)
                 lastRefresh = SystemClock.elapsedRealtime()
             }
+        }
+    }
+
+    // 自动检查更新：启动时后台问一次 GitHub，发现新版本就把首页状态卡右侧的
+    // 勾换成感叹号（颜色不变）。失败/无网络静默忽略，不影响任何功能。
+    LaunchedEffect(Unit) {
+        val release = runCatching {
+            when (val result = UpdateRepository.check(BuildConfig.VERSION_NAME)) {
+                is UpdateCheckResult.Available -> result.release
+                is UpdateCheckResult.UpToDate -> null
+            }
+        }.getOrNull()
+        if (release != null) {
+            uiState.latestRelease = release
+            uiState.updateAvailable = true
+            L.i("event=update_available tag=${release.tag} current=${BuildConfig.VERSION_NAME}")
         }
     }
 
