@@ -549,7 +549,11 @@ class AppMenuHooks(private val module: XposedInterface) {
         } else {
             val hostBottom = top + content.height
             val anchorY = if (hostBottom > root.height / 2f) hostBottom else top
-            Rect(left, anchorY, left, anchorY)
+            // 屏幕右半边的菜单会用 Ltr（从右缘起手）；Ltr 下 Miuix 把面板右缘对齐锚点，
+            // 直接给 host.left 会整块往左偏一个菜单宽。这里改给 host.right，位置才回到原处。
+            val hostRight = left + content.width
+            val anchorX = if (hostRight > root.width / 2f) hostRight else left
+            Rect(anchorX, anchorY, anchorX, anchorY)
         }
 
         // 宿主弹窗的 DecorView：要透明的是它，而不是里面的 ListView。

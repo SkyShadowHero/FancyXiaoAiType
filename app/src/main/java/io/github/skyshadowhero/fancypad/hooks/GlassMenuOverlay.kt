@@ -133,6 +133,13 @@ internal class GlassMenuOverlay(private val hostView: View) {
     internal var backdrop by mutableStateOf<Backdrop?>(null)
         private set
 
+    /**
+     * 动画起手方向：菜单在屏幕右半边时用 Ltr（从右缘起手），
+     * 左半边用 Rtl（从左缘起手）。Miuix 的 `arcFrame` 就是按布局方向决定水平起手边的。
+     */
+    internal var layoutDirection by mutableStateOf(LayoutDirection.Rtl)
+        private set
+
     private var composeView: ComposeView? = null
     private var windowManager: WindowManager? = null
     private var params: WindowManager.LayoutParams? = null
@@ -188,6 +195,12 @@ internal class GlassMenuOverlay(private val hostView: View) {
         val apply = {
             entries = list
             anchorRect = bounds
+            // 面板落在屏幕右半边 → 从右缘起手；左半边 → 从左缘起手。
+            layoutDirection = if (bounds.center.x > hostView.width / 2f) {
+                LayoutDirection.Ltr
+            } else {
+                LayoutDirection.Rtl
+            }
             showing = true
         }
         if (attachedNow) {
@@ -360,8 +373,8 @@ private fun MenuContent(overlay: GlassMenuOverlay) {
         }
         var loggedSize by remember { mutableStateOf(IntSize.Zero) }
         CompositionLocalProvider(LocalDisplayCutoutFixEnabled provides false) {
-            // 外层 Rtl：`placeGlassPopup` 取 `anchor.left`，面板左上角钉在光标上。
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            // 外层方向决定水平起手边：左半边 Rtl（左缘），右半边 Ltr（右缘）。
+            CompositionLocalProvider(LocalLayoutDirection provides overlay.layoutDirection) {
                 Box(
                     Modifier.fillMaxSize().onGloballyPositioned {
                         if (it.size != loggedSize) {
