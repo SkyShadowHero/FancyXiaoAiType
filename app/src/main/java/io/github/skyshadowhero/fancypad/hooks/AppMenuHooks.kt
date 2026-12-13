@@ -2,16 +2,22 @@ package io.github.skyshadowhero.fancypad.hooks
 
 import io.github.skyshadowhero.fancypad.*
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.TypedValue
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -19,6 +25,8 @@ import android.view.animation.PathInterpolator
 import android.widget.ListView
 import android.widget.PopupWindow
 import android.widget.TextView
+import top.yukonga.miuix.kmp.blur.Backdrop
+import androidx.compose.ui.geometry.Rect
 import io.github.libxposed.api.XposedInterface
 import java.io.File
 import java.util.WeakHashMap
@@ -165,6 +173,30 @@ class AppMenuHooks(private val module: XposedInterface) {
      */
     private val rowBasedCache = WeakHashMap<Any, Boolean>()
 
+    /**
+     * 每个宿主窗口一个柔光玻璃覆盖层。
+     *
+     * 键用 `content.rootView`（Activity 的 DecorView）而不是弹窗内容：宿主菜单点完就
+     * `dismiss()`，内容 View 会立刻 detach；覆盖层必须活到 200ms 淡出结束。
+     */
+    private val glassOverlays = WeakHashMap<View, GlassMenuOverlay>()
+
+    /** 已经为这个弹窗实例弹过玻璃菜单：宿主收起时还会触发全局布局，不能让它再弹一次。 */
+    private val presentedPopups = WeakHashMap<PopupWindow, Boolean>()
+
+    /** 正在截背景快照、还没弹出来的弹窗：防止重复进入 presentMenu。 */
+    private val presentingPopups = WeakHashMap<PopupWindow, Boolean>()
+
+    /** 弹窗弹出时的事件点（屏幕坐标）：给玻璃动画当锚点，避免永远从左上角展开。 */
+    private val showAnchors = WeakHashMap<PopupWindow, Rect>()
+
+    /** 最近一次鼠标/悬停位置（屏幕坐标）；决定菜单动画从哪个角起手。 */
+    @Volatile
+    private var lastPointerX = Float.NaN
+
+    @Volatile
+    private var lastPointerY = Float.NaN
+
     /** 菜单的 ListView → 它该用的高亮基色（0 = 黑、0xFFFFFF = 白）。拦截 setSelector 时用。 */
     private val menuListColors = WeakHashMap<View, Int>()
 
@@ -214,12 +246,23 @@ class AppMenuHooks(private val module: XposedInterface) {
                     // → 截断（实测误伤了长按菜单）。
                     val result = chain.proceed()
                     runCatching {
+                        val popup = chain.getThisObject() as? PopupWindow
+                        val anchorView = runCatching { chain.getArg(0) as? View }.getOrNull()
                         // 第 0 个参数就是锚点 View（showAsDropDown 是 anchor，showAtLocation 是 parent），
                         // 用它算出「从哪一角展开」，对应 Miuix 的 localTransformOrigin。
-                        onShown(
-                            chain.getThisObject() as? PopupWindow,
-                            runCatching { chain.getArg(0) as? View }.getOrNull(),
-                        )
+                        if (popup != null && anchorView != null) {
+                            val loc = IntArray(2)
+                            anchorView.getLocationOnScreen(loc)
+                            val x = loc[0] + runCatching { chain.getArg(1) as Int }.getOrDefault(0)
+                            val y = loc[1] + anchorView.height +
+                                runCatching { chain.getArg(2) as Int }.getOrDefault(0)
+                            synchronized(showAnchors) {
+                                showAnchors[popup] = Rect(
+                                    x.toFloat(), y.toFloat(), x.toFloat(), y.toFloat(),
+                                )
+                            }
+                        }
+                        onShown(popup, anchorView)
                     }
                     result
                 }
@@ -242,16 +285,47 @@ class AppMenuHooks(private val module: XposedInterface) {
                     // → 截断（实测误伤了长按菜单）。
                     val result = chain.proceed()
                     runCatching {
-                        // 第 0 个参数就是锚点 View（showAsDropDown 是 anchor，showAtLocation 是 parent），
-                        // 用它算出「从哪一角展开」，对应 Miuix 的 localTransformOrigin。
-                        onShown(
-                            chain.getThisObject() as? PopupWindow,
-                            runCatching { chain.getArg(0) as? View }.getOrNull(),
-                        )
+                        val popup = chain.getThisObject() as? PopupWindow
+                        val anchorView = runCatching { chain.getArg(0) as? View }.getOrNull()
+                        if (popup != null) {
+                            val x = runCatching { chain.getArg(2) as Int }.getOrDefault(0)
+                            val y = runCatching { chain.getArg(3) as Int }.getOrDefault(0)
+                            synchronized(showAnchors) {
+                                showAnchors[popup] = Rect(
+                                    x.toFloat(), y.toFloat(), x.toFloat(), y.toFloat(),
+                                )
+                            }
+                        }
+                        onShown(popup, anchorView)
                     }
                     result
                 }
             ok++
+
+            // 鼠标位置：右键菜单弹出前最后一次悬停 / 移动的位置。
+            // 动画起手角要按「菜单相对鼠标的方向」选（鼠标在菜单下方 → 从底边起手）。
+            runCatching {
+                val dispatchGeneric = View::class.java.getDeclaredMethod(
+                    "dispatchGenericMotionEvent",
+                    android.view.MotionEvent::class.java,
+                )
+                module.hook(dispatchGeneric)
+                    .setId("appmenu_pointer")
+                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                    .intercept { chain ->
+                        runCatching {
+                            val ev = chain.getArg(0) as? android.view.MotionEvent
+                            if (ev != null &&
+                                (ev.source and android.view.InputDevice.SOURCE_MOUSE) != 0
+                            ) {
+                                lastPointerX = ev.rawX
+                                lastPointerY = ev.rawY
+                            }
+                        }
+                        chain.proceed()
+                    }
+                ok++
+            }
 
             // 注：这里曾经 hook `View.setBackground`，想把框架 hover 时塞回来的行背景
             // 换成自己的动画高亮。但真正生效的槽位是 `foreground` 与 `ListView.selector`
@@ -385,18 +459,275 @@ class AppMenuHooks(private val module: XposedInterface) {
                             }
                             return
                         }
-                        runCatching { restyle(popup, ctx, content) }
+                        runCatching { presentMenu(popup, ctx, content, list0, anchor) }
                     }
                 }
             )
         }
         // 兜底：个别视图不再触发全局布局回调
         runCatching {
-            content.postDelayed({ runCatching { restyle(popup, ctx, content) } }, 120L)
+            content.postDelayed({ runCatching { presentMenu(popup, ctx, content, list0, anchor) } }, 120L)
         }
     }
 
     // ------------------------------------------------------------------ 改造
+
+    /**
+     * 把宿主弹窗换成 **Miuix 柔光玻璃菜单**（1:1 复用 [GlassMenuOverlay]）。
+     *
+     * 做法：
+     * 1. 从宿主 ListView 里读菜单项（文字 / 是否可用 / 点击动作）；
+     * 2. 在原弹窗位置盖一层 Compose 覆盖层（`GlassDropdownPopup` + `GlassPopupItem`，
+     *    `backdrop = null`：不采样背景、没有背景模糊，但保留 bloom 描边、Regular 阴影、
+     *    4→24dp 圆角、50ms 淡入 / 200ms 淡出与 30dp 动画模糊）；
+     * 3. 宿主弹窗**留着但设成透明** —— 点击/多选状态还需要它，等用户点完再 dismiss。
+     *
+     * 读不到行（少于两行、取不到文字）时退回旧的 token 重绘，保证不会出现"菜单没反应"。
+     */
+    private fun presentMenu(
+        popup: PopupWindow,
+        ctx: Context,
+        content: View,
+        list: ListView,
+        anchor: View?,
+    ) {
+        if (!popup.isShowing) return
+        synchronized(presentedPopups) { if (presentedPopups[popup] == true) return }
+        synchronized(presentingPopups) { if (presentingPopups[popup] == true) return }
+        // 必须挂到 **Activity 的 DecorView** 上：弹窗内容的 rootView 是 PopupDecorView，
+        // 宿主一 dismiss 就 detach，覆盖层会跟着被杀，200ms 淡出根本跑不完。
+        val root = runCatching { anchor?.rootView ?: content.rootView }.getOrNull() ?: return
+
+        val rows = menuRows(list)
+        val labels = rows.map { rowLabel(it) }
+        if (rows.size < MIN_MENU_ROWS || labels.any { it.isBlank() }) {
+            diag(content, "glass_fallback rows=${rows.size} labels=$labels")
+            synchronized(presentedPopups) { presentedPopups[popup] = true }
+            restyle(popup, ctx, content)
+            return
+        }
+
+        val rootLocation = IntArray(2).also { root.getLocationOnScreen(it) }
+        val location = IntArray(2).also { content.getLocationOnScreen(it) }
+        val left = (location[0] - rootLocation[0]).toFloat()
+        val top = (location[1] - rootLocation[1]).toFloat()
+        // 锚点用宿主弹窗的**左上角这一个点**，不要整块矩形：Miuix 的弧线动画在
+        // 「锚点被面板完全包住」时会把起点放在锚点中心，看起来就像从面板中间/右上冒出来。
+        // 只改 WebView：左右保持原来的锚点，上下放到屏幕正中。
+        // 按行高估一个高度，把锚点放在「居中后的面板顶部」；面板会从中间往下展开。
+        val webViewMenu = list.javaClass.name.contains("KeyboardAccessibleListView")
+        val bounds = if (webViewMenu) {
+            // 按「菜单相对鼠标的方向」选起手角：鼠标在菜单下方 → 取菜单底边（从下往上弹），
+            // 在上方 → 取顶边；鼠标在菜单右侧 → 取右边缘，左侧 → 左边缘。
+            val px = lastPointerX - rootLocation[0]
+            val py = lastPointerY - rootLocation[1]
+            val right = left + content.width
+            val bottom = top + content.height
+            val usable = !lastPointerX.isNaN() && !lastPointerY.isNaN() &&
+                px > root.width * 0.15f && py > root.height * 0.15f
+            if (usable) {
+                val anchorX = when {
+                    px < left -> left
+                    px > right -> right
+                    else -> px
+                }
+                val anchorY = when {
+                    py < top -> top
+                    py > bottom -> bottom
+                    else -> py
+                }
+                Rect(anchorX, anchorY, anchorX, anchorY)
+            } else {
+                // 拿不到鼠标位置：退回上下居中
+                val density = content.resources.displayMetrics.density
+                val estimatedHeight = rows.size * 44f * density + 16f * density
+                val midY = root.height / 2f
+                val targetTop = (midY - estimatedHeight / 2f)
+                    .coerceIn(0f, (root.height - estimatedHeight).coerceAtLeast(0f))
+                Rect(left, targetTop, left, targetTop)
+            }
+        } else {
+            val hostBottom = top + content.height
+            val anchorY = if (hostBottom > root.height / 2f) hostBottom else top
+            Rect(left, anchorY, left, anchorY)
+        }
+
+        // 宿主弹窗的 DecorView：要透明的是它，而不是里面的 ListView。
+        val hostDecor = runCatching { content.rootView }.getOrNull()
+        val entries = rows.mapIndexed { index, row ->
+            GlassMenuOverlay.Entry(
+                label = labels[index],
+                enabled = row.isEnabled,
+                onClick = {
+                    if (clickHostRow(list, row)) {
+                        content.postDelayed({
+                            runCatching { if (popup.isShowing) popup.dismiss() }
+                        }, 80L)
+                    } else {
+                        // 点击没被宿主接住：把宿主菜单恢复出来，至少不让用户卡在空白里。
+                        hostDecor?.alpha = 1f
+                    }
+                },
+            )
+        }
+
+        // 先藏宿主：整个 PopupDecorView（含单独的 PopupBackgroundView 底色层）都透明，
+        // 只留下我们这层柔光玻璃。
+        hostDecor?.alpha = 0f
+        synchronized(presentingPopups) { presentingPopups[popup] = true }
+        // WebView 菜单不截背景：PixelCopy 会逼 WebView 重绘一帧，整页看起来就是闪一下。
+        // 框架菜单用一次性快照做柔光玻璃的背景采样；WebView 菜单退回不透明玻璃（描边/阴影/动画都在）。
+        val deliver: (Backdrop?) -> Unit = { snapshot ->
+            synchronized(presentingPopups) { presentingPopups.remove(popup) }
+            if (!popup.isShowing) {
+                hostDecor?.alpha = 1f
+            } else {
+                openGlassMenu(
+                    popup = popup,
+                    ctx = ctx,
+                    content = content,
+                    root = root,
+                    bounds = bounds,
+                    entries = entries,
+                    hostDecor = hostDecor,
+                    snapshot = snapshot,
+                    rows = rows.size,
+                )
+            }
+        }
+        if (webViewMenu) deliver(null) else captureWindowSnapshot(content, deliver)
+    }
+
+    /** 把宿主窗口截成一张静态图（PixelCopy），给玻璃材质当背景采样；失败就退回不透明玻璃。 */
+    private fun captureWindowSnapshot(anchor: View, onReady: (Backdrop?) -> Unit) {
+        val activity = findActivity(anchor)
+        val decor = activity?.window?.decorView
+        if (activity == null || decor == null || decor.width <= 0 || decor.height <= 0) {
+            onReady(null)
+            return
+        }
+        val width = decor.width
+        val height = decor.height
+        val bitmap = runCatching {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        }.getOrNull() ?: run {
+            onReady(null)
+            return
+        }
+        val main = Handler(Looper.getMainLooper())
+        var delivered = false
+        fun finish(result: Bitmap?) {
+            if (delivered) {
+                result?.recycle()
+                return
+            }
+            delivered = true
+            onReady(result?.let { windowSnapshotBackdrop(it, width, height) })
+        }
+        runCatching {
+            PixelCopy.request(
+                activity.window,
+                bitmap,
+                { result ->
+                    if (result == PixelCopy.SUCCESS) finish(bitmap) else finish(null)
+                },
+                main,
+            )
+        }.onFailure { finish(null) }
+        // 超时兜底：截不到就用不透明玻璃，绝不让菜单等在那里。
+        main.postDelayed({ finish(null) }, 220L)
+    }
+
+    private fun findActivity(view: View): Activity? {
+        var context: Context? = view.context
+        while (context is ContextWrapper) {
+            if (context is Activity) return context
+            context = context.baseContext
+        }
+        return context as? Activity
+    }
+
+    private fun openGlassMenu(
+        popup: PopupWindow,
+        ctx: Context,
+        content: View,
+        root: View,
+        bounds: Rect,
+        entries: List<GlassMenuOverlay.Entry>,
+        hostDecor: View?,
+        snapshot: Backdrop?,
+        rows: Int,
+    ) {
+        // 每次菜单都用新的覆盖层窗口：WindowManager 没有 bringToFront，复用旧窗口时
+        // 后出现的宿主弹窗会压在上面，第二、三次就没有 hover / 点击了。
+        var previous: GlassMenuOverlay? = null
+        val overlay = synchronized(glassOverlays) {
+            previous = glassOverlays[root]
+            GlassMenuOverlay(root).also { glassOverlays[root] = it }
+        }
+        previous?.let { old -> root.postDelayed({ old.destroy() }, 600L) }
+        val opened = overlay.open(
+            bounds = bounds,
+            list = entries,
+            onDismiss = {
+                // 立刻收宿主弹窗：延迟收会被宿主的选中态当成「菜单被系统关掉」，
+                // 过几百毫秒又把菜单弹回来（就是「消失→出现」的来源）。
+                runCatching { if (popup.isShowing) popup.dismiss() }
+            },
+            liveBackdropHost = null,
+            staticBackdrop = snapshot,
+        )
+        if (!opened) {
+            hostDecor?.alpha = 1f
+            restyle(popup, ctx, content)
+            return
+        }
+        synchronized(presentedPopups) { presentedPopups[popup] = true }
+        diag(content, "glass rows=$rows bounds=$bounds snapshot=${snapshot != null}")
+        watchHostPopup(popup, overlay, content)
+    }
+
+    /** 宿主弹窗被应用自己收掉时（选中、失焦、Activity 退出），覆盖层跟着收。 */
+    private fun watchHostPopup(popup: PopupWindow, overlay: GlassMenuOverlay, content: View) {
+        val tick = object : Runnable {
+            override fun run() {
+                if (!overlay.showing) return
+                if (!popup.isShowing) {
+                    overlay.dismiss(notify = false)
+                    return
+                }
+                content.postDelayed(this, 300L)
+            }
+        }
+        content.postDelayed(tick, 300L)
+    }
+
+    /** 执行宿主菜单项：优先走 ListView 的 item click（框架/Chromium 都靠它），再退回 View 点击。 */
+    private fun clickHostRow(list: ListView, row: View): Boolean {
+        val position = runCatching { list.getPositionForView(row) }.getOrDefault(-1)
+        if (position >= 0) {
+            val handled = runCatching {
+                list.performItemClick(
+                    row,
+                    position,
+                    list.adapter?.getItemId(position) ?: position.toLong(),
+                )
+            }.getOrDefault(false)
+            if (handled) return true
+        }
+        return runCatching { row.performClick() }.getOrDefault(false)
+    }
+
+    /** 菜单项文字：取行里第一个有内容的 TextView。 */
+    private fun rowLabel(row: View): String {
+        var label = ""
+        forEachView(row) { view ->
+            if (label.isBlank() && view is TextView) {
+                label = view.text?.toString()?.trim().orEmpty()
+            }
+        }
+        return label
+    }
 
     /** 幂等：重复调用只是再设一遍同样的值。 */
     private fun restyle(popup: PopupWindow, ctx: Context, content: View) {

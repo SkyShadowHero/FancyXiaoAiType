@@ -5,9 +5,7 @@ import io.github.skyshadowhero.fancypad.ui.components.*
 import io.github.skyshadowhero.fancypad.ui.navigation.*
 import io.github.skyshadowhero.fancypad.ui.utils.*
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -42,8 +40,10 @@ import io.github.skyshadowhero.fancypad.ui.ds.*
  * 加完要**强停该应用**让它重新被注入。
  *
  * 原样式是框架/WebView 自带的小圆角 + MD 配色 + 只有窗口自带的淡入。打开开关后换成
- * Miuix 的 token：圆角 16dp、底色 `surfaceContainer`（浅色纯白 / 深色 `#242424`）、
- * 文字 `onSurfaceContainer` + `Body2` 14sp，并补上缩放淡入。
+ * Miuix **柔光玻璃菜单**（直接复用 `GlassDropdownPopup` + `GlassPopupItem`）：
+ * 24dp 圆角（展开时 4dp → 24dp）、60dp 玻璃材质、0.8dp 泛光描边 + Regular 阴影；
+ * 入场 50ms 淡入、离场 200ms 淡出，离场带 30dp 动画模糊。`backdrop = null` 表示
+ * **不采样背景**（没有背景模糊），但描边、阴影与动画模糊都保留。
  *
  * 只处理「内容里含一个 ≥2 行 ListView」的弹窗 —— 也就是菜单；普通 Tooltip / 气泡不受影响。
  */
@@ -86,9 +86,9 @@ fun AppMenuPage(
                         uiState.appMenuEnabled = checked
                         uiState.save { e -> e.putBoolean(PrefKeys.APPMENU_ENABLED, checked) }
                     },
-                    title = "改用 Miuix 样式",
-                    summary = "把右键弹出的菜单换成 Miuix 的圆角、配色、字号与入场动画" +
-                        "（由应用自己绘制，需把该应用加入作用域并强停一次）",
+                    title = "柔光玻璃菜单",
+                    summary = "换成 Miuix 柔光玻璃菜单：24dp 圆角、泛光描边、阴影与展开动画，" +
+                        "不采样背景（无背景模糊，保留动画模糊）。需把应用加进作用域并强停一次",
                 )
                 if (uiState.appMenuEnabled) {
                     ArrowPreference(
@@ -99,40 +99,6 @@ fun AppMenuPage(
                         }.getOrDefault("未选择（不生效）"),
                         onClick = { showPicker = true },
                     )
-                }
-                AnimatedVisibility(visible = uiState.appMenuEnabled) {
-                    Column {
-                        DpSlider(
-                            title = "弹出层圆角",
-                            summary = "默认 ${PrefKeys.APPMENU_CORNER_DEFAULT.toInt()}dp（Miuix 弹出层圆角）",
-                            value = uiState.appMenuCornerDp,
-                            range = PrefKeys.APPMENU_CORNER_MIN..PrefKeys.APPMENU_CORNER_MAX,
-                            keyPoint = PrefKeys.APPMENU_CORNER_DEFAULT,
-                            onValueChange = { v -> uiState.appMenuCornerDp = v },
-                            onCommit = {
-                                uiState.save { e ->
-                                    e.putFloat(PrefKeys.APPMENU_CORNER_DP, uiState.appMenuCornerDp)
-                                }
-                            },
-                            commitGuard = { uiState.loaded },
-                        )
-                        DpSlider(
-                            title = "文字大小",
-                            summary = "默认 ${PrefKeys.APPMENU_TEXT_DEFAULT.toInt()}sp" +
-                                "（Miuix Body1，菜单项标题用的就是它，且为 Medium 字重）",
-                            value = uiState.appMenuTextSp,
-                            range = PrefKeys.APPMENU_TEXT_MIN..PrefKeys.APPMENU_TEXT_MAX,
-                            keyPoint = PrefKeys.APPMENU_TEXT_DEFAULT,
-                            unit = "sp",
-                            onValueChange = { v -> uiState.appMenuTextSp = v },
-                            onCommit = {
-                                uiState.save { e ->
-                                    e.putFloat(PrefKeys.APPMENU_TEXT_SP, uiState.appMenuTextSp)
-                                }
-                            },
-                            commitGuard = { uiState.loaded },
-                        )
-                    }
                 }
             }
         }

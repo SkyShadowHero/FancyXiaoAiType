@@ -2,6 +2,7 @@ package io.github.skyshadowhero.fancypad.hooks
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
@@ -21,7 +22,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.ComposeView
@@ -29,6 +39,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -43,8 +55,10 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.skyshadowhero.fancypad.L
 import io.github.skyshadowhero.fancypad.hooks.Diag
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.LocalDisplayCutoutFixEnabled
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -115,6 +129,9 @@ internal class GlassMenuOverlay(private val hostView: View) {
         private set
     internal var entries by mutableStateOf<List<Entry>>(emptyList())
         private set
+    /** 玻璃菜单采样的背景（宿主 Activity 的视图树）。 */
+    internal var backdrop by mutableStateOf<Backdrop?>(null)
+        private set
 
     private var composeView: ComposeView? = null
     private var windowManager: WindowManager? = null
@@ -123,6 +140,10 @@ internal class GlassMenuOverlay(private val hostView: View) {
     private val main = Handler(Looper.getMainLooper())
     private var releaseTouch: Runnable? = null
     private var destroyed = false
+
+    /** 菜单被「点空白 / 返回」收起时通知调用方（AppMenu 用它把宿主的弹窗一起收掉）。 */
+    private var dismissListener: (() -> Unit)? = null
+    private var dismissNotified = false
 
     private val detachListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) = Unit
@@ -136,16 +157,37 @@ internal class GlassMenuOverlay(private val hostView: View) {
     val alive: Boolean get() = !destroyed
 
     /** 光标处（屏幕坐标）弹出菜单。 */
-    fun open(x: Float, y: Float, list: List<Entry>) {
-        if (destroyed || list.isEmpty()) return
+    fun open(x: Float, y: Float, list: List<Entry>): Boolean =
+        open(Rect(x, y, x, y), list, null, hostView, null)
+
+    /**
+     * 按一个矩形锚点弹出菜单（AppMenu 用它把柔光玻璃盖在宿主弹窗原来的位置）。
+     *
+     * @param bounds 锚点矩形，窗口坐标（不是屏幕坐标时由调用方自己换算）。
+     * @param onDismiss 用户点空白收起菜单时回调一次；点菜单项不回调（由调用方自己收宿主弹窗）。
+     * @return 是否真的把覆盖层挂上去了。
+     */
+    fun open(
+        bounds: Rect,
+        list: List<Entry>,
+        onDismiss: (() -> Unit)? = null,
+        liveBackdropHost: View? = null,
+        staticBackdrop: Backdrop? = null,
+    ): Boolean {
+        if (destroyed || list.isEmpty()) return false
+        dismissListener = onDismiss
+        dismissNotified = false
+        // 静态快照优先：WebView 不能每帧重画宿主，否则整页会闪。
+        // 没有快照时才用 live 视图树（文件管理器那条路）。
+        backdrop = staticBackdrop ?: liveBackdropHost?.let { DecorBackdrop(it.rootView) }
         val attachedNow = composeView == null
-        if (!ensureAttached()) return
+        if (!ensureAttached()) return false
         releaseTouch?.let { main.removeCallbacks(it) }
         releaseTouch = null
         setTouchable(true)
         val apply = {
             entries = list
-            anchorRect = Rect(x, y, x, y)
+            anchorRect = bounds
             showing = true
         }
         if (attachedNow) {
@@ -154,21 +196,33 @@ internal class GlassMenuOverlay(private val hostView: View) {
         } else {
             apply()
         }
+        return true
     }
 
     /** 收起：让组件自己跑完 200ms 淡出 + spring 回缩，之后再把触摸让回去。 */
-    fun dismiss() {
+    fun dismiss() = dismiss(notify = true)
+
+    /** @param notify 是否回调 [open] 传入的 onDismiss（点菜单项时传 false）。 */
+    fun dismiss(notify: Boolean) {
         if (!showing) return
         showing = false
+        if (notify && !dismissNotified) {
+            dismissNotified = true
+            runCatching { dismissListener?.invoke() }
+        }
         releaseTouch?.let { main.removeCallbacks(it) }
-        val runnable = Runnable { setTouchable(false) }
+        val runnable = Runnable {
+            setTouchable(false)
+            // 只让出触摸，**不销毁窗口**：销毁会让下一帧的宿主弹窗重新露出来，
+            // 看起来就是「消失→出现→消失」。窗口留着，下次 open 复用/替换。
+        }
         releaseTouch = runnable
         main.postDelayed(runnable, RELEASE_TOUCH_MS)
     }
 
     /** 点了某一项：先收菜单，再执行动作（宿主操作栏的动画不会被菜单挡着）。 */
     internal fun activate(entry: Entry) {
-        dismiss()
+        dismiss(notify = false)
         runCatching { entry.onClick() }
     }
 
@@ -202,7 +256,9 @@ internal class GlassMenuOverlay(private val hostView: View) {
         val layout = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+            // SUB_PANEL 的层级**高于** TYPE_APPLICATION_PANEL（宿主右键弹窗用的就是它），
+            // 否则宿主弹窗会压在这层上面：既挡住玻璃面板，也把 hover / 点击全吃掉。
+            WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -295,6 +351,13 @@ private fun MenuContent(overlay: GlassMenuOverlay) {
                 )
             }
         }
+        // 默认 MaxHeight = 416dp 会把长菜单压出滚动条；这里放开到整屏高度，
+        // 由 GlassPopupSurface 自己按安全区夹取，菜单项多时不再被截短。
+        val sizing = remember(windowInfo.containerSize, density) {
+            GlassPopupSizing(
+                maxHeight = (windowInfo.containerSize.height / density.density).dp,
+            )
+        }
         var loggedSize by remember { mutableStateOf(IntSize.Zero) }
         CompositionLocalProvider(LocalDisplayCutoutFixEnabled provides false) {
             // 外层 Rtl：`placeGlassPopup` 取 `anchor.left`，面板左上角钉在光标上。
@@ -311,7 +374,8 @@ private fun MenuContent(overlay: GlassMenuOverlay) {
                         show = overlay.showing,
                         onDismissRequest = { overlay.dismiss() },
                         anchorBounds = overlay.anchorRect,
-                        backdrop = null,
+                        sizing = sizing,
+                        backdrop = overlay.backdrop,
                     ) {
                         // 菜单项还原成 Ltr：文字左对齐、图标/勾选在文字右侧，与宿主菜单一致。
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -326,6 +390,87 @@ private fun MenuContent(overlay: GlassMenuOverlay) {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 柔光玻璃的真实背景采样。
+ *
+ * Miuix 的玻璃材质默认在**同一个 Compose 树**里录背景（`layerBackdrop`）；我们在独立窗口里
+ * 没法录宿主，于是直接把宿主 Activity 的 DecorView 画进 backdrop 层 —— 材质自己的 60dp 模糊、
+ * 折射、内缘高光与泛光描边就都能按 1:1 的参数算，不用不透明底色糊弄。
+ *
+ * 每次重绘都 draw 一遍宿主视图树；菜单只活几百毫秒，开销可接受。
+ */
+private class DecorBackdrop(private val decor: View) : Backdrop {
+
+    override val isCoordinatesDependent: Boolean get() = false
+
+    override fun DrawScope.drawBackdrop(
+        density: Density,
+        coordinates: LayoutCoordinates?,
+        layerBlock: (GraphicsLayerScope.() -> Unit)?,
+        downscaleFactor: Float,
+    ) {
+        runCatching {
+            // 录制层是「面板 + padding」在窗口里的位置，并且按 1/downscaleFactor 缩小。
+            // 先把画布平移到面板左上角、再整体缩小，宿主视图树才会和玻璃后面的真实位置对齐；
+            // 少了这一步就会把屏幕左上角放大 N 倍画进面板里 —— 看起来就是马赛克。
+            val inverse = 1f / downscaleFactor
+            val panel = coordinates?.positionInWindow() ?: Offset.Zero
+            drawIntoCanvas { canvas ->
+                val native = canvas.nativeCanvas
+                val checkpoint = native.save()
+                try {
+                    native.translate(-panel.x * inverse, -panel.y * inverse)
+                    native.scale(inverse, inverse)
+                    decor.draw(native)
+                } finally {
+                    native.restoreToCount(checkpoint)
+                }
+            }
+        }
+    }
+}
+
+/** 用宿主窗口的一次性截图构造玻璃背景（AppMenu 用；避免 WebView 每帧重画导致整页闪）。 */
+internal fun windowSnapshotBackdrop(bitmap: Bitmap, width: Int, height: Int): Backdrop =
+    StaticBackdrop(bitmap.asImageBitmap(), IntSize(width, height))
+
+/** 宿主窗口的静态快照（PixelCopy 一次），作为玻璃面板的背景采样。 */
+private class StaticBackdrop(
+    private val image: ImageBitmap,
+    private val windowSize: IntSize,
+) : Backdrop {
+
+    override val isCoordinatesDependent: Boolean get() = false
+
+    override fun DrawScope.drawBackdrop(
+        density: Density,
+        coordinates: LayoutCoordinates?,
+        layerBlock: (GraphicsLayerScope.() -> Unit)?,
+        downscaleFactor: Float,
+    ) {
+        runCatching {
+            val inverse = 1f / downscaleFactor
+            val panel = coordinates?.positionInWindow() ?: Offset.Zero
+            drawIntoCanvas { canvas ->
+                val native = canvas.nativeCanvas
+                val checkpoint = native.save()
+                try {
+                    native.translate(-panel.x * inverse, -panel.y * inverse)
+                    native.scale(inverse, inverse)
+                    native.drawBitmap(
+                        image.asAndroidBitmap(),
+                        0f,
+                        0f,
+                        null,
+                    )
+                } finally {
+                    native.restoreToCount(checkpoint)
                 }
             }
         }
