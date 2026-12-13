@@ -62,6 +62,7 @@ class AppUiState {
     // ---- 悬浮键盘：圆角（工具栏与候选窗口共用）----
     var floatBarEnabled by mutableStateOf(false)
     var floatBarCornerDp by mutableStateOf(PrefKeys.FLOATBAR_CORNER_DEFAULT)
+    var floatBarCandidateCornerDp by mutableStateOf(PrefKeys.FLOATBAR_CORNER_DEFAULT)
     var floatBarUnifiedShadow by mutableStateOf(false)
 
     // ---- 悬浮键盘：工具栏 ----
@@ -401,6 +402,12 @@ private fun loadConfigInto(uiState: AppUiState) {
         .getOrDefault(false)
     uiState.floatBarCornerDp = p.runCatching {
         getFloat(PrefKeys.FLOATBAR_CORNER_DP, PrefKeys.FLOATBAR_CORNER_DEFAULT)
+    }.getOrDefault(PrefKeys.FLOATBAR_CORNER_DEFAULT)
+    uiState.floatBarCandidateCornerDp = p.runCatching {
+        getFloat(
+            PrefKeys.FLOATBAR_CANDIDATE_CORNER_DP,
+            PrefKeys.FLOATBAR_CORNER_DEFAULT,
+        )
     }.getOrDefault(PrefKeys.FLOATBAR_CORNER_DEFAULT)
     uiState.floatBarUnifiedShadow = p.runCatching {
         getBoolean(PrefKeys.FLOATBAR_UNIFIED_SHADOW, false)

@@ -23,7 +23,7 @@ import io.github.skyshadowhero.fancypad.ui.ds.*
  *   movable_bar_*  -> 「工具栏」    可拖动的输入法栏本体
  *   floating_bar_* -> 「候选窗口」  悬浮键盘上的候选词窗口
  *
- * **圆角是两者共用的**，所以单独成一组放在最上面，不归到任何一侧。
+ * 圆角拆成两个独立滑块：工具栏的放在「工具栏」组，候选窗口的放在「候选窗口」组。
  * 与「虚拟键盘」页是两套互相独立的 UI，分开两页。
  */
 @Composable
@@ -57,14 +57,14 @@ fun FloatingKeyboardPage(
             }
         }
 
-        // 关掉总开关时下面三组直接不渲染，避免一排不可用控件占位
+        // 关掉总开关时下面两组直接不渲染，避免一排不可用控件占位
         if (uiState.floatBarEnabled) {
-            item { SmallTitle("圆角") }
+            item { SmallTitle("工具栏") }
             item {
                 Card {
                     DpSlider(
                         title = "圆角",
-                        summary = "工具栏与候选窗口共用，默认 ${PrefKeys.FLOATBAR_CORNER_DEFAULT.toInt()}dp",
+                        summary = "默认 ${PrefKeys.FLOATBAR_CORNER_DEFAULT.toInt()}dp",
                         value = uiState.floatBarCornerDp,
                         range = PrefKeys.FLOATBAR_CORNER_MIN..PrefKeys.FLOATBAR_CORNER_MAX,
                         keyPoint = PrefKeys.FLOATBAR_CORNER_DEFAULT,
@@ -85,14 +85,9 @@ fun FloatingKeyboardPage(
                             }
                         },
                         title = "统一自绘阴影",
-                        summary = "工具栏（含 mini）与候选窗口统一为 ${PrefKeys.FLOATBAR_UNIFIED_SHADOW_DP.toInt()}dp 模糊、Y 轴 4dp 的自绘阴影",
+                        summary = "工具栏（含 mini）与候选窗口统一为 " +
+                            "${PrefKeys.FLOATBAR_UNIFIED_SHADOW_DP.toInt()}dp 模糊、Y 轴 4dp 的自绘阴影",
                     )
-                }
-            }
-
-            item { SmallTitle("工具栏") }
-            item {
-                Card {
                     DpSlider(
                         title = "阴影",
                         summary = if (uiState.floatBarUnifiedShadow) {
@@ -218,6 +213,23 @@ fun FloatingKeyboardPage(
             item { SmallTitle("候选窗口") }
         item {
             Card {
+                DpSlider(
+                    title = "圆角",
+                    summary = "默认 ${PrefKeys.FLOATBAR_CORNER_DEFAULT.toInt()}dp",
+                    value = uiState.floatBarCandidateCornerDp,
+                    range = PrefKeys.FLOATBAR_CORNER_MIN..PrefKeys.FLOATBAR_CORNER_MAX,
+                    keyPoint = PrefKeys.FLOATBAR_CORNER_DEFAULT,
+                    onValueChange = { v -> uiState.floatBarCandidateCornerDp = v },
+                    onCommit = {
+                        uiState.save { e ->
+                            e.putFloat(
+                                PrefKeys.FLOATBAR_CANDIDATE_CORNER_DP,
+                                uiState.floatBarCandidateCornerDp,
+                            )
+                        }
+                    },
+                    commitGuard = { uiState.loaded },
+                )
                 // 字号开关仍放在“候选窗口”标题下，但跟随本页总开关一起显示/隐藏。
                 SwitchPreference(
                     checked = uiState.candFontEnabled,

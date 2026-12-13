@@ -245,19 +245,17 @@ object Target {
         NAME_CANDIDATE_SPACING,
     )
 
-    // ---- 悬浮键盘 · 圆角（工具栏与候选窗口共用）----
+    // ---- 悬浮键盘 · 圆角（工具栏 / 候选窗口各自独立）----
 
-    /**
-     * 圆角：工具栏本体、工具栏收起态（mini）、候选窗口三处默认都是 16dp。
-     *
-     * 三处刻意共用同一组滑块，不拆开：圆角在观感上属于这一整块悬浮 UI，
-     * 拆成两个滑块很容易调出工具栏与候选窗口圆角不一致的割裂效果。
-     * 因此它在界面上单独成组（「圆角」），不归到工具栏或候选窗口任一侧。
-     */
-    val FLOATBAR_CORNER_NAMES = arrayOf(
+    /** 工具栏圆角：展开态与 mini 收起态共用。 */
+    val FLOATBAR_TOOLBAR_CORNER_NAMES = arrayOf(
         "movable_bar_corner_radius",
-        "floating_bar_corner_radius",
         "movable_bar_mini_corner_radius",
+    )
+
+    /** 候选窗口圆角。 */
+    val FLOATBAR_CANDIDATE_CORNER_NAMES = arrayOf(
+        "floating_bar_corner_radius",
     )
 
     // ---- 悬浮键盘 · 工具栏（App 内部 movable_bar_*）----
@@ -480,8 +478,8 @@ object Target {
     // 工具栏 a/a.java:198、候选窗口 fa/l.java:335 的 Modifier.background / Modifier.border。
 
     /** 悬浮键盘相关资源名（圆角 + 工具栏 + 收缩态 + 候选窗口） */
-    val FLOATBAR_NAMES = FLOATBAR_CORNER_NAMES + FLOATBAR_TOOLBAR_NAMES +
-        FLOATBAR_MINI_SCALED_NAMES + FLOATBAR_CAND_NAMES
+    val FLOATBAR_NAMES = FLOATBAR_TOOLBAR_CORNER_NAMES + FLOATBAR_CANDIDATE_CORNER_NAMES +
+        FLOATBAR_TOOLBAR_NAMES + FLOATBAR_MINI_SCALED_NAMES + FLOATBAR_CAND_NAMES
 
     /** 本功能新增的全部资源名（供运行时统一登记） */
     val FLOATING_NAMES = CANDIDATE_NAMES + FLOATBAR_NAMES

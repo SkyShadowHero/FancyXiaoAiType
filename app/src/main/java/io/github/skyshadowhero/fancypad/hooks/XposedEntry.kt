@@ -847,9 +847,11 @@ class XposedEntry : XposedModule() {
         resId == nameToId[Target.NAME_CANDIDATE_SPACING] ->
             if (cfg.candidateEnabled) cfg.candidateSpacingDp else null
 
-        // ---- 悬浮键盘：圆角（工具栏与候选窗口共用）----
-        idIn(resId, Target.FLOATBAR_CORNER_NAMES) ->
+        // ---- 悬浮键盘：圆角（工具栏 / 候选窗口各自独立）----
+        idIn(resId, Target.FLOATBAR_TOOLBAR_CORNER_NAMES) ->
             if (cfg.floatBarEnabled) cfg.floatBarCornerDp else null
+        idIn(resId, Target.FLOATBAR_CANDIDATE_CORNER_NAMES) ->
+            if (cfg.floatBarEnabled) cfg.floatBarCandidateCornerDp else null
 
         // ---- 悬浮键盘：工具栏 ----
         resId == nameToId[Target.NAME_TOOLBAR_SHADOW] ->

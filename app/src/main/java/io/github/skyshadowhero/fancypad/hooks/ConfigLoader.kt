@@ -152,6 +152,12 @@ object ConfigLoader {
                 floatBarCornerDp = p.runCatching {
                     getFloat(PrefKeys.FLOATBAR_CORNER_DP, PrefKeys.FLOATBAR_CORNER_DEFAULT)
                 }.getOrDefault(PrefKeys.FLOATBAR_CORNER_DEFAULT),
+                floatBarCandidateCornerDp = p.runCatching {
+                    getFloat(
+                        PrefKeys.FLOATBAR_CANDIDATE_CORNER_DP,
+                        PrefKeys.FLOATBAR_CORNER_DEFAULT,
+                    )
+                }.getOrDefault(PrefKeys.FLOATBAR_CORNER_DEFAULT),
                 floatBarUnifiedShadow = p.runCatching {
                     getBoolean(PrefKeys.FLOATBAR_UNIFIED_SHADOW, false)
                 }.getOrDefault(false),
@@ -263,9 +269,12 @@ object ConfigLoader {
         val candidateEnabled: Boolean,
         val candidateCornerDp: Float,
         val candidateSpacingDp: Float,
-        // ---- 悬浮键盘：圆角（工具栏与候选窗口共用）----
+        // ---- 悬浮键盘：圆角（工具栏 / 候选窗口各自独立）----
         val floatBarEnabled: Boolean,
+        /** 工具栏（展开态 + mini）圆角。 */
         val floatBarCornerDp: Float,
+        /** 候选窗口圆角。 */
+        val floatBarCandidateCornerDp: Float,
         /** 工具栏（展开态与 mini）和候选窗口采用统一自绘阴影。 */
         val floatBarUnifiedShadow: Boolean,
         // ---- 悬浮键盘：工具栏 ----
@@ -326,6 +335,7 @@ object ConfigLoader {
                 candidateSpacingDp = PrefKeys.CANDIDATE_SPACING_DEFAULT,
                 floatBarEnabled = false,
                 floatBarCornerDp = PrefKeys.FLOATBAR_CORNER_DEFAULT,
+                floatBarCandidateCornerDp = PrefKeys.FLOATBAR_CORNER_DEFAULT,
                 floatBarUnifiedShadow = false,
                 toolbarShadowDp = PrefKeys.TOOLBAR_SHADOW_DEFAULT,
                 toolbarButtonSpacingDp = PrefKeys.TOOLBAR_BUTTON_SPACING_DEFAULT,

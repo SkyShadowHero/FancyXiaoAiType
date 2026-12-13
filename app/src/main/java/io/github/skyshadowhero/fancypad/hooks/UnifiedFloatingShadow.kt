@@ -479,7 +479,11 @@ internal object UnifiedFloatingShadow {
         val blur = SHADOW_BLUR_DP * density
         val dy = SHADOW_DY_DP * density
         val padding = ceil(blur + abs(dy)).toInt()
-        val radiusDp = ConfigLoader.snapshot().floatBarCornerDp.coerceAtLeast(0f)
+        val snapshot = ConfigLoader.snapshot()
+        val radiusDp = when (observation.kind) {
+            Kind.TOOLBAR -> snapshot.floatBarCornerDp
+            Kind.CANDIDATE -> snapshot.floatBarCandidateCornerDp
+        }.coerceAtLeast(0f)
         val radius = radiusDp * density
         val geometry = geometry(host, base, token, contentWidth, contentHeight, padding, radius)
 

@@ -118,14 +118,17 @@ object PrefKeys {
     //
     // 术语：界面上把 App 内部的 movable_bar_* 叫「工具栏」，
     //       floating_bar_* 叫「候选窗口」。
-    // 圆角是两者**共用**的，所以只有一组键。
+    // 圆角由两者各自独立调节。
     // ==================================================================
 
     /** 整页总开关 */
     const val FLOATBAR_ENABLED = "floatbar_enabled"
 
-    /** 圆角（dip）：工具栏本体 + 工具栏收起态 + 候选窗口，三处共用，默认 16dp */
+    /** 工具栏圆角（dip）：展开态 + mini 收起态共用，默认 16dp。 */
     const val FLOATBAR_CORNER_DP = "floatbar_corner_dp"
+
+    /** 候选窗口圆角（dip）：默认 16dp。 */
+    const val FLOATBAR_CANDIDATE_CORNER_DP = "floatbar_candidate_corner_dp"
 
     const val FLOATBAR_CORNER_MIN = 0f
     const val FLOATBAR_CORNER_MAX = 48f
