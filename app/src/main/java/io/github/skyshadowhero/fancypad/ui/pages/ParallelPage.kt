@@ -44,7 +44,8 @@ import kotlinx.coroutines.withContext
  * `shouldUseJumpCut*` 为 true → 这次转场根本不播。把判定钉成 false 即恢复动画。
  * （早先还 hook 过 Folme 引擎与转场合并，真机对比无可见效果，已删除。）
  *
- * 总开关关掉即完全还原成系统原行为。
+ * 总开关关掉即完全还原成系统原行为：本页最上面的「总开关」（`parallel_enabled`，默认关）
+ * 控制整个域，下面的每个子开关只有总开关打开后才生效。
  *
  * ## 一·五、分栏无级调节：作用域 = **各目标 App 自身**（与右键菜单一致）
  *
@@ -99,121 +100,137 @@ fun ParallelPage(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { SmallTitle("平行窗口动画修复") }
+        item { SmallTitle("平板动画修复") }
         item {
             Card {
                 SwitchPreference(
-                    checked = uiState.embeddingEnabled,
+                    checked = uiState.parallelEnabled,
                     onCheckedChange = { checked ->
-                        uiState.embeddingEnabled = checked
-                        uiState.save { e -> e.putBoolean(PrefKeys.EMBEDDING_ENABLED, checked) }
+                        uiState.parallelEnabled = checked
+                        uiState.save { e -> e.putBoolean(PrefKeys.PARALLEL_ENABLED, checked) }
                     },
-                    title = "恢复 AOSP 原生动画",
-                    summary = "只控制本卡动画；分栏无级由下方独立开关控制",
+                    title = "总开关",
+                    summary = "关闭时下面所有修复全部还原系统原行为；首页的小绿点也只认这一项",
                 )
-                AnimatedVisibility(visible = uiState.embeddingEnabled) {
-                    Column {
-                        SwitchPreference(
-                            checked = uiState.embeddingFolmeDisable,
-                            onCheckedChange = { checked ->
-                                uiState.embeddingFolmeDisable = checked
-                                uiState.save { e -> e.putBoolean(PrefKeys.EMBEDDING_FOLME_DISABLE, checked) }
-                            },
-                            title = "禁用 Folme 引擎",
-                            summary = "改用 AOSP 的 DefaultAnimationProvider",
-                        )
-                        SwitchPreference(
-                            checked = uiState.embeddingMergeDisable,
-                            onCheckedChange = { checked ->
-                                uiState.embeddingMergeDisable = checked
-                                uiState.save { e -> e.putBoolean(PrefKeys.EMBEDDING_MERGE_DISABLE, checked) }
-                            },
-                            title = "禁止转场合并",
-                            summary = "合并失败会把正在播放的动画取消掉",
-                        )
-                        SwitchPreference(
-                            checked = uiState.embeddingJumpCutDisable,
-                            onCheckedChange = { checked ->
-                                uiState.embeddingJumpCutDisable = checked
-                                uiState.save { e -> e.putBoolean(PrefKeys.EMBEDDING_JUMPCUT_DISABLE, checked) }
-                            },
-                            title = "禁止跳切",
-                            summary = "跳切等于这次转场不播动画",
-                        )
-                    }
-                }
             }
         }
 
-        item { SmallTitle("平行窗口分栏无级调节") }
+        // 总开关关掉就整段收起；用 VerticalReveal 做与其他功能页一致的展开/收起动画。
         item {
-            Card {
-                SwitchPreference(
-                    checked = uiState.embeddingRatioEnabled,
-                    onCheckedChange = { checked ->
-                        uiState.embeddingRatioEnabled = checked
-                        uiState.save { e -> e.putBoolean(PrefKeys.EMBEDDING_RATIO_ENABLED, checked) }
-                    },
-                    title = "分栏无级调节",
-                    summary = "关闭后下一次拖动恢复 35% / 50% / 65% 系统停靠；在 LSPosed 停用整个模块后还需重启目标应用",
-                )
-                AnimatedVisibility(visible = uiState.embeddingRatioEnabled) {
-                    Column {
-                        RatioRangeSlider(
-                            lower = uiState.embeddingRatioMin,
-                            upper = uiState.embeddingRatioMax,
-                            onValueChange = { lower, upper ->
-                                uiState.embeddingRatioMin = lower
-                                uiState.embeddingRatioMax = upper
+            VerticalReveal(visible = uiState.parallelEnabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SmallTitle("平行窗口动画修复")
+                    Card {
+                        SwitchPreference(
+                            checked = uiState.embeddingEnabled,
+                            onCheckedChange = { checked ->
+                                uiState.embeddingEnabled = checked
+                                uiState.save { e -> e.putBoolean(PrefKeys.EMBEDDING_ENABLED, checked) }
                             },
-                            onCommit = {
-                                uiState.save { e ->
-                                    e.putFloat(PrefKeys.EMBEDDING_RATIO_MIN, uiState.embeddingRatioMin)
-                                    e.putFloat(PrefKeys.EMBEDDING_RATIO_MAX, uiState.embeddingRatioMax)
+                            title = "恢复 AOSP 原生动画",
+                            summary = "只控制本卡动画；分栏无级由下方独立开关控制",
+                        )
+                        AnimatedVisibility(visible = uiState.embeddingEnabled) {
+                            Column {
+                                SwitchPreference(
+                                    checked = uiState.embeddingFolmeDisable,
+                                    onCheckedChange = { checked ->
+                                        uiState.embeddingFolmeDisable = checked
+                                        uiState.save { e -> e.putBoolean(PrefKeys.EMBEDDING_FOLME_DISABLE, checked) }
+                                    },
+                                    title = "禁用 Folme 引擎",
+                                    summary = "改用 AOSP 的 DefaultAnimationProvider",
+                                )
+                                SwitchPreference(
+                                    checked = uiState.embeddingMergeDisable,
+                                    onCheckedChange = { checked ->
+                                        uiState.embeddingMergeDisable = checked
+                                        uiState.save { e -> e.putBoolean(PrefKeys.EMBEDDING_MERGE_DISABLE, checked) }
+                                    },
+                                    title = "禁止转场合并",
+                                    summary = "合并失败会把正在播放的动画取消掉",
+                                )
+                                SwitchPreference(
+                                    checked = uiState.embeddingJumpCutDisable,
+                                    onCheckedChange = { checked ->
+                                        uiState.embeddingJumpCutDisable = checked
+                                        uiState.save { e -> e.putBoolean(PrefKeys.EMBEDDING_JUMPCUT_DISABLE, checked) }
+                                    },
+                                    title = "禁止跳切",
+                                    summary = "跳切等于这次转场不播动画",
+                                )
+                            }
+                        }
+                    }
+
+                    SmallTitle("平行窗口分栏无级调节")
+                    Card {
+                        SwitchPreference(
+                            checked = uiState.embeddingRatioEnabled,
+                            onCheckedChange = { checked ->
+                                uiState.embeddingRatioEnabled = checked
+                                uiState.save { e -> e.putBoolean(PrefKeys.EMBEDDING_RATIO_ENABLED, checked) }
+                            },
+                            title = "分栏无级调节",
+                            summary = "关闭后下一次拖动恢复 35% / 50% / 65% 系统停靠；在 LSPosed 停用整个模块后还需重启目标应用",
+                        )
+                        AnimatedVisibility(visible = uiState.embeddingRatioEnabled) {
+                            Column {
+                                RatioRangeSlider(
+                                    lower = uiState.embeddingRatioMin,
+                                    upper = uiState.embeddingRatioMax,
+                                    onValueChange = { lower, upper ->
+                                        uiState.embeddingRatioMin = lower
+                                        uiState.embeddingRatioMax = upper
+                                    },
+                                    onCommit = {
+                                        uiState.save { e ->
+                                            e.putFloat(PrefKeys.EMBEDDING_RATIO_MIN, uiState.embeddingRatioMin)
+                                            e.putFloat(PrefKeys.EMBEDDING_RATIO_MAX, uiState.embeddingRatioMax)
+                                        }
+                                    },
+                                )
+                                ArrowPreference(
+                                    title = "生效的应用",
+                                    summary = runCatching {
+                                        val n = PackageListCodec.decode(uiState.embeddingRatioApps).size
+                                        if (n == 0) "未选择（不生效）" else "已选择 $n 个"
+                                    }.getOrDefault("未选择（不生效）"),
+                                    onClick = { showRatioPicker = true },
+                                )
+                            }
+                        }
+                    }
+
+                    SmallTitle("一镜到底")
+                    Card {
+                        SwitchPreference(
+                            checked = uiState.hyperViewScaleEnabled,
+                            onCheckedChange = { checked ->
+                                uiState.hyperViewScaleEnabled = checked
+                                uiState.save { e -> e.putBoolean(PrefKeys.HYPER_VIEW_SCALE_ENABLED, checked) }
+                            },
+                            title = "一镜到底动画（HyperViewScale）",
+                        )
+                        ArrowPreference(
+                            title = "一键申请作用域",
+                            summary = scopeSummary,
+                            enabled = !requesting,
+                            onClick = {
+                                requesting = true
+                                val pkgs = ViewScaleTargets.packages()
+                                RemoteConfig.requestScope(pkgs) { ok, message ->
+                                    // 回调可能来自 binder 线程，UI 状态要回主线程改
+                                    Handler(Looper.getMainLooper()).post {
+                                        requesting = false
+                                        scopeSummary = if (ok) "已加入 ${pkgs.size} 个应用" else "申请失败：$message"
+                                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             },
                         )
-                        ArrowPreference(
-                            title = "生效的应用",
-                            summary = runCatching {
-                                val n = PackageListCodec.decode(uiState.embeddingRatioApps).size
-                                if (n == 0) "未选择（不生效）" else "已选择 $n 个"
-                            }.getOrDefault("未选择（不生效）"),
-                            onClick = { showRatioPicker = true },
-                        )
                     }
                 }
-            }
-        }
-
-        item { SmallTitle("一镜到底") }
-        item {
-            Card {
-                SwitchPreference(
-                    checked = uiState.hyperViewScaleEnabled,
-                    onCheckedChange = { checked ->
-                        uiState.hyperViewScaleEnabled = checked
-                        uiState.save { e -> e.putBoolean(PrefKeys.HYPER_VIEW_SCALE_ENABLED, checked) }
-                    },
-                    title = "一镜到底动画（HyperViewScale）",
-                )
-                ArrowPreference(
-                    title = "一键申请作用域",
-                    summary = scopeSummary,
-                    enabled = !requesting,
-                    onClick = {
-                        requesting = true
-                        val pkgs = ViewScaleTargets.packages()
-                        RemoteConfig.requestScope(pkgs) { ok, message ->
-                            // 回调可能来自 binder 线程，UI 状态要回主线程改
-                            Handler(Looper.getMainLooper()).post {
-                                requesting = false
-                                scopeSummary = if (ok) "已加入 ${pkgs.size} 个应用" else "申请失败：$message"
-                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                )
             }
         }
     }

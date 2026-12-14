@@ -12,30 +12,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.skyshadowhero.fancypad.ui.components.rememberTopBlurBackdrop
 import io.github.skyshadowhero.fancypad.ui.ds.DsTheme
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassNavigationRail
 import top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults
 import top.yukonga.miuix.kmp.glass.GlassNavigationRailState
 import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
 
-/** 竖屏/窄屏使用的底栏外观。序号会持久化，已有值不能重排。 */
-enum class BottomBarStyle(
-    val label: String,
-    val summary: String,
-) {
-    Glass("OS4 柔光玻璃", "Miuix 0.9.5 官方玻璃导航栏"),
-    Classic("经典底栏", "保留原有的悬浮胶囊样式"),
-}
-
 /** 仅平板横屏启用官方可变形导航：左侧栏可收成顶部菜单。 */
 fun Configuration.usesTabletAdaptiveNavigation(): Boolean =
     smallestScreenWidthDp >= 600 && orientation == Configuration.ORIENTATION_LANDSCAPE
+
+/** 悬浮玻璃底栏给页面留出的底部高度（栏高 + 上下留白）。 */
+val BottomBarReservedHeight: Dp = GlassNavigationBarDefaults.Height + 16.dp
 
 internal fun rootNavigationItems(): List<GlassNavigationItem> = RootTab.entries.map { tab ->
     GlassNavigationItem(
@@ -75,7 +71,7 @@ fun GlassRootBottomBar(
             onSelect = onSelect,
             backdrop = backdrop,
             modifier = Modifier
-                .widthIn(max = 400.dp)
+                .widthIn(max = 300.dp)
                 .fillMaxWidth(),
         )
     }

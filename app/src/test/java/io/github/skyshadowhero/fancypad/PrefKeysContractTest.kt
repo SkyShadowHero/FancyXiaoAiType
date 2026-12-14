@@ -117,21 +117,6 @@ class PrefKeysContractTest {
             PrefKeys.FLOAT_KB_MAX_SCALE_DEFAULT,
             PrefKeys.FLOAT_KB_MAX_SCALE_MAX,
         ),
-        // 右键菜单
-        Range("appmenu_corner", PrefKeys.APPMENU_CORNER_MIN, PrefKeys.APPMENU_CORNER_DEFAULT, PrefKeys.APPMENU_CORNER_MAX),
-        Range("appmenu_text", PrefKeys.APPMENU_TEXT_MIN, PrefKeys.APPMENU_TEXT_DEFAULT, PrefKeys.APPMENU_TEXT_MAX),
-        Range(
-            "appmenu_padding_h",
-            PrefKeys.APPMENU_PADDING_H_MIN,
-            PrefKeys.APPMENU_PADDING_H_DEFAULT,
-            PrefKeys.APPMENU_PADDING_H_MAX,
-        ),
-        Range(
-            "appmenu_padding_v",
-            PrefKeys.APPMENU_PADDING_V_MIN,
-            PrefKeys.APPMENU_PADDING_V_DEFAULT,
-            PrefKeys.APPMENU_PADDING_V_MAX,
-        ),
         // 随手写
         Range(
             "stylus_ink_width",

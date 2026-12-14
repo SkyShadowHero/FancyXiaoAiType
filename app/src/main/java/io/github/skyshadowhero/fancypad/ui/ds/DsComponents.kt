@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.text.KeyboardOptions
@@ -80,7 +81,9 @@ fun VerticalReveal(visible: Boolean, content: @Composable () -> Unit) {
         enter = expandVertically() + fadeIn(),
         exit = shrinkVertically() + fadeOut(),
     ) {
-        content()
+        // AnimatedVisibility 只按「一个子项」布局：直接塞多个 composable 会全部叠在
+        // (0,0)（设置页就出过「标题和副标题重合」）。统一包一层 Column。
+        Column { content() }
     }
 }
 

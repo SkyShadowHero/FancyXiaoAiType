@@ -16,7 +16,8 @@ import io.github.libxposed.api.XposedInterface;
  * <p>早先还 hook 过 {@code useFolmeEngine()}（改用 AOSP 动画 provider）与
  * {@code mergeAnimation()}（禁止转场合并），真机对比无可见效果，已删除。
  *
- * <p>总开关 {@code embedding_enabled} 关掉即还原成系统原行为。
+ * <p>整域总开关 {@code parallel_enabled} 没打开时一律放行；打开后
+ * {@code embedding_enabled} 关掉同样还原成系统原行为。
  */
 public final class EmbeddingHooks {
 

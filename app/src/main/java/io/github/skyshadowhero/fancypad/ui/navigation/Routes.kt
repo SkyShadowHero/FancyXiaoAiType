@@ -84,9 +84,6 @@ data object RouteFileManager : NavKey
 /** 文件管理器 · 「右键菜单内容」三级页。 */
 data object RouteFileManagerMenu : NavKey
 
-/** 主题设置：明暗模式与莫奈配色。从「信息」页进入。 */
-data object RouteTheme : NavKey
-
     /** 致谢（开源库与素材） */
     data object RouteCredits : NavKey
 
@@ -217,7 +214,6 @@ fun NavKey.title(): String = when (this) {
     RouteAppMenu -> "右键菜单"
     RouteFileManager -> "文件管理器"
     RouteFileManagerMenu -> "右键菜单内容"
-    RouteTheme -> "主题设置"
     RouteCredits -> "致谢"
     is RouteDomain -> scope.label
     else -> ""
@@ -237,7 +233,6 @@ fun NavKey.icon(): ImageVector = when (this) {
     RouteCaptionNewWindowApps -> AppIcons.List
     RouteAppMenu -> AppIcons.List
     RouteFileManager -> AppIcons.List
-    RouteTheme -> AppIcons.Settings
     RouteCredits -> AppIcons.Info
     else -> AppIcons.Info
 }

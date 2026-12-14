@@ -91,6 +91,19 @@ fun FileManagerPage(
                         title = "右键菜单",
                         summary = "右键弹出操作菜单",
                     )
+                    VerticalReveal(visible = uiState.fileMgrRightClick) {
+                        SwitchPreference(
+                            checked = uiState.fileMgrMenuIcons,
+                            onCheckedChange = { checked ->
+                                uiState.fileMgrMenuIcons = checked
+                                uiState.save { e ->
+                                    e.putBoolean(PrefKeys.FILEMGR_MENU_ICONS, checked)
+                                }
+                            },
+                            title = "显示菜单图标",
+                            summary = "在菜单项前显示图标",
+                        )
+                    }
                     SwitchPreference(
                         checked = uiState.fileMgrModifierSelect,
                         onCheckedChange = { checked ->

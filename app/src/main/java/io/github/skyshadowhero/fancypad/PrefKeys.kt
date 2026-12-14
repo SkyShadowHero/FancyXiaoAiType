@@ -31,10 +31,6 @@ object PrefKeys {
     /** 主题模式（ThemeMode 序号），跨启动记忆 */
     const val THEME_MODE = "theme_mode"
 
-    /** 竖屏/窄屏底栏样式：0 = Miuix OS4 玻璃，1 = 经典胶囊。 */
-    const val BOTTOM_BAR_STYLE = "bottom_bar_style"
-    const val BOTTOM_BAR_STYLE_DEFAULT = 0
-
     // ---- 按键圆角（不分横竖屏，统一一个值） ----
     const val CORNER_ENABLED = "corner_enabled"
     const val CORNER_DP = "corner_dp"
@@ -379,14 +375,27 @@ object PrefKeys {
     const val CURSOR_SCALE_DEFAULT = 100
 
     // ==================================================================
+    // FancyPad：平板动画修复（平行窗口 / 分栏无级 / 一镜到底）
+    //
+    // 作用域 com.android.systemui + system + 各目标应用。
+    // 整域只有一个总开关 [PARALLEL_ENABLED]（默认关）；关掉后下面所有子开关
+    // 一律不生效 —— Hook 侧 EmbeddingHooks / EmbeddingRatioHooks /
+    // HyperViewScaleHooks 都先过这一层，首页的小绿点也只认它。
+    // ==================================================================
+
+    /** 平板动画修复总开关（默认关）。关掉 = 整个域完全还原系统原行为。 */
+    const val PARALLEL_ENABLED = "parallel_enabled"
+
+    // ==================================================================
     // FancyPad：平行窗口动画（原 os4平行窗口动画fix模块）
     //
     // 作用域 com.android.systemui，Hook 侧 EmbeddingHooks 读取。
+    // 本组只在 [PARALLEL_ENABLED] 打开后才有意义。
     // 四项各自独立：禁用 Folme 引擎 / 禁止转场合并 / 禁止跳切；
     // 只关跳切时转场会露背景边，Folme 与合并一起打开才正常，故都保留。
     // ==================================================================
 
-    /** 平行窗口动画修复总开关 */
+    /** 平行窗口动画修复开关（总开关下的子开关） */
     const val EMBEDDING_ENABLED = "embedding_enabled"
 
     /** 禁用小米 Folme 动画引擎（改用 AOSP DefaultAnimationProvider） */
@@ -556,16 +565,6 @@ object PrefKeys {
     /** 右键菜单改用 Miuix 外观（总开关，默认关闭） */
     const val APPMENU_ENABLED = "appmenu_enabled"
 
-    /** 弹出层圆角（dp） */
-    const val APPMENU_CORNER_DP = "appmenu_corner_dp"
-
-    /** 文字大小（sp） */
-    const val APPMENU_TEXT_SP = "appmenu_text_sp"
-
-
-    /** 分类开关之二：**WebView/Chromium 自绘菜单**（`KeyboardAccessibleListView` 那套） */
-    const val APPMENU_WEBVIEW_ENABLED = "appmenu_webview_enabled"
-
     /**
      * 生效的应用白名单（逗号分隔的包名）。
      *
@@ -574,43 +573,16 @@ object PrefKeys {
      */
     const val APPMENU_APPS = "appmenu_apps"
 
-    const val APPMENU_CORNER_MIN = 0f
-    const val APPMENU_CORNER_MAX = 32f
+    /** 菜单项是否显示宿主自带的图标（只影响外观，默认开启）。 */
+    const val APPMENU_ICONS = "appmenu_icons"
 
-    /** Miuix 弹出层圆角：miuix-ui basic/ListPopup.kt 的 cornerRadius = 16.dp */
-    const val APPMENU_CORNER_DEFAULT = 16f
-
-    const val APPMENU_TEXT_MIN = 10f
-    const val APPMENU_TEXT_MAX = 22f
-
-    /**
-     * Miuix `Body1` = 16.sp，且菜单项标题用 `FontWeight.Medium`
-     * （miuix-ui basic/Dropdown.kt 的 `DropdownImpl`：`textStyles.body1.fontSize` + Medium）。
-     */
-    const val APPMENU_TEXT_DEFAULT = 16f
-
-    /** 每行横向内边距（dp）—— Miuix 是 20dp */
-    const val APPMENU_PADDING_H_DP = "appmenu_padding_h_dp"
-
-    /** 中间行纵向内边距（dp）—— Miuix 是 12dp */
-    const val APPMENU_PADDING_V_DP = "appmenu_padding_v_dp"
-
-    const val APPMENU_PADDING_H_MIN = 0f
-    const val APPMENU_PADDING_H_MAX = 40f
-    const val APPMENU_PADDING_V_MIN = 0f
-    const val APPMENU_PADDING_V_MAX = 32f
-
-    /** miuix-ui basic/Dropdown.kt → DropdownDefaults.InsideHorizontalPadding = 20.dp */
-    const val APPMENU_PADDING_H_DEFAULT = 20f
-
-    /** miuix-ui basic/Dropdown.kt → DropdownDefaults.MiddleVerticalPadding = 12.dp */
-    const val APPMENU_PADDING_V_DEFAULT = 12f
+    const val APPMENU_ICONS_DEFAULT = true
 
     // ==================================================================
     // FancyPad：小米文件管理器（com.android.fileexplorer）键鼠适配
     //
-    // 作用域 = 文件管理器自身（HyperOS 4 的平板版 UI）。默认**开启**：
-    // 这个域只改「键盘/鼠标进得来之后的交互」，触摸路径完全不动，
+    // 作用域 = 文件管理器自身（HyperOS 4 的平板版 UI）。总开关默认**关闭**，
+    // 打开后只改「键盘/鼠标进得来之后的交互」，触摸路径完全不动，
     // 而且全部 hook 都是 runCatching 兜底 —— 出问题最多是功能没生效。
     //
     // 现状（真机 + 反编译取证，9.3.0.8）：
@@ -633,6 +605,23 @@ object PrefKeys {
 
     const val FILEMGR_MENU_ITEMS_DEFAULT =
         "send,move,delete,more"
+
+    /**
+     * 右键菜单的全部动作 key（与
+     * [io.github.skyshadowhero.fancypad.hooks.FileManagerHooks.MENU_ACTIONS] 一一对应）。
+     *
+     * 只用来过滤历史偏好里已删除的 key（例如早期的 `open_with`），不参与宿主调用。
+     */
+    val FILEMGR_MENU_ALL_KEYS = listOf(
+        "copy", "send", "move", "delete", "rename", "detail", "more",
+    )
+
+    /**
+     * 右键菜单是否显示图标（Miuix Symbol）。只看外观，不影响动作。
+     */
+    const val FILEMGR_MENU_ICONS = "filemgr_menu_icons"
+
+    const val FILEMGR_MENU_ICONS_DEFAULT = true
 
     /**
      * 右键菜单的完整顺序（逗号分隔的 key，含未启用的项）。

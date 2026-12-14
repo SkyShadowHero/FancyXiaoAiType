@@ -358,17 +358,18 @@ fun CaptionButtonsPage(
                                             onMove = { from, to -> moveVisible(from, to) },
                                         )
                                     }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.End,
-                                    ) {
-                                        TextButton(
-                                            text = "恢复默认顺序",
-                                            onClick = { saveOrder(CaptionButtons.parseKeys(PrefKeys.CAPTION_BUTTON_DEFAULT_ORDER)) },
-                                        )
-                                    }
+                                }
+                                // 恢复默认顺序放在顺序卡外面，避免误触与卡片内容混在一起
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    TextButton(
+                                        text = "恢复默认顺序",
+                                        onClick = { saveOrder(CaptionButtons.parseKeys(PrefKeys.CAPTION_BUTTON_DEFAULT_ORDER)) },
+                                    )
                                 }
                 }
             }

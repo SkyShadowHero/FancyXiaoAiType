@@ -6,12 +6,14 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.ListView
 import android.widget.PopupWindow
 import android.widget.TextView
@@ -97,16 +99,6 @@ import java.util.concurrent.atomic.AtomicInteger
 class AppMenuHooks(private val module: XposedInterface) {
 
     private companion object {
-        /** 至少这么多行才认它是菜单，避免误伤单选下拉之类的单行弹窗 */
-        const val MIN_MENU_ROWS = 2
-
-
-
-
-
-
-
-
         const val LOG_NAME = "fancypad-appmenu.log"
 
         /** 最多记录几次现场，避免反复刷文件 */
@@ -137,25 +129,12 @@ class AppMenuHooks(private val module: XposedInterface) {
     /** 正在截背景快照、还没弹出来的弹窗：防止重复进入 presentMenu。 */
     private val presentingPopups = WeakHashMap<PopupWindow, Boolean>()
 
-    /** 弹窗弹出时的事件点（屏幕坐标）：给玻璃动画当锚点，避免永远从左上角展开。 */
-    private val showAnchors = WeakHashMap<PopupWindow, Rect>()
-
     /** 最近一次鼠标/悬停位置（屏幕坐标）；决定菜单动画从哪个角起手。 */
     @Volatile
     private var lastPointerX = Float.NaN
 
     @Volatile
     private var lastPointerY = Float.NaN
-
-    /**
-     * 需要规范化布局参数的**分隔线视图**。
-     *
-     * 用途见 install() 里对 `View.setLayoutParams` 的 hook：宿主会反复重设这些视图的
-     * LayoutParams（框架的 ListMenuItemView.onMeasure、Chromium 的 adapter 绑定），
-     * 直接改一次会被还原（实测「闪一下又回来」）。这里改成在**每次设置时替换**，
-     * 于是间距永远是 0、行高压成贴合内容。
-     */
-
 
     private val diagCount = AtomicInteger()
 
@@ -201,20 +180,6 @@ class AppMenuHooks(private val module: XposedInterface) {
                     runCatching {
                         val popup = chain.getThisObject() as? PopupWindow
                         val anchorView = runCatching { chain.getArg(0) as? View }.getOrNull()
-                        // 第 0 个参数就是锚点 View（showAsDropDown 是 anchor，showAtLocation 是 parent），
-                        // 用它算出「从哪一角展开」，对应 Miuix 的 localTransformOrigin。
-                        if (popup != null && anchorView != null) {
-                            val loc = IntArray(2)
-                            anchorView.getLocationOnScreen(loc)
-                            val x = loc[0] + runCatching { chain.getArg(1) as Int }.getOrDefault(0)
-                            val y = loc[1] + anchorView.height +
-                                runCatching { chain.getArg(2) as Int }.getOrDefault(0)
-                            synchronized(showAnchors) {
-                                showAnchors[popup] = Rect(
-                                    x.toFloat(), y.toFloat(), x.toFloat(), y.toFloat(),
-                                )
-                            }
-                        }
                         onShown(popup, anchorView, preHide)
                     }
                     result
@@ -246,15 +211,6 @@ class AppMenuHooks(private val module: XposedInterface) {
                     runCatching {
                         val popup = chain.getThisObject() as? PopupWindow
                         val anchorView = runCatching { chain.getArg(0) as? View }.getOrNull()
-                        if (popup != null) {
-                            val x = runCatching { chain.getArg(2) as Int }.getOrDefault(0)
-                            val y = runCatching { chain.getArg(3) as Int }.getOrDefault(0)
-                            synchronized(showAnchors) {
-                                showAnchors[popup] = Rect(
-                                    x.toFloat(), y.toFloat(), x.toFloat(), y.toFloat(),
-                                )
-                            }
-                        }
                         onShown(popup, anchorView, preHide)
                     }
                     result
@@ -408,7 +364,7 @@ class AppMenuHooks(private val module: XposedInterface) {
      * 非 ListView 的弹窗（自动填充、文字选择栏等）：把所有「可点文字行」当成菜单项套玻璃。
      */
     private fun textMenuEntries(content: View): List<GlassMenuOverlay.Entry> {
-        val found = LinkedHashMap<View, String>()
+        val found = LinkedHashMap<View, TextView>()
         forEachView(content) { v ->
             if (v is TextView) {
                 val text = v.text?.toString()?.trim().orEmpty()
@@ -422,16 +378,17 @@ class AppMenuHooks(private val module: XposedInterface) {
                         parent = parent.parent
                     }
                     if (target.isClickable) {
-                        found.putIfAbsent(target, text)
+                        found.putIfAbsent(target, v)
                     }
                 }
             }
         }
         if (found.size > 12) return emptyList()
-        return found.map { (view, label) ->
+        return found.map { (view, textView) ->
             GlassMenuOverlay.Entry(
-                label = label,
+                label = textView.text?.toString()?.trim().orEmpty(),
                 enabled = view.isEnabled,
+                iconDrawable = textIcon(textView),
                 onClick = { runCatching { view.performClick() } },
             )
         }
@@ -473,11 +430,12 @@ class AppMenuHooks(private val module: XposedInterface) {
      * 做法：
      * 1. 从宿主 ListView 里读菜单项（文字 / 是否可用 / 点击动作）；
      * 2. 在原弹窗位置盖一层 Compose 覆盖层（`GlassDropdownPopup` + `GlassPopupItem`，
-     *    `backdrop = null`：不采样背景、没有背景模糊，但保留 bloom 描边、Regular 阴影、
-     *    4→24dp 圆角、50ms 淡入 / 200ms 淡出与 30dp 动画模糊）；
+     *    框架菜单带一次性背景快照、WebView 菜单 `backdrop = null`：不采样背景，
+     *    但都保留 bloom 描边、Regular 阴影、4→24dp 圆角、50ms 淡入 / 200ms 淡出与 30dp 动画模糊）；
      * 3. 宿主弹窗**留着但设成透明** —— 点击/多选状态还需要它，等用户点完再 dismiss。
      *
-     * 读不到行（少于两行、取不到文字）时退回旧的 token 重绘，保证不会出现"菜单没反应"。
+     * 读不到行（没有行、取不到文字）时把已经设成透明的宿主内容恢复回原生菜单，
+     * 保证不会出现"菜单没反应"或"菜单隐身但仍占着窗口"。
      */
     private fun presentMenu(
         popup: PopupWindow,
@@ -502,6 +460,9 @@ class AppMenuHooks(private val module: XposedInterface) {
         //   global layout 时还是 0 行 / 空文字），120ms 兜底那次回调才是拿得到文字的时机。
         //   记了 presented 就等于放弃后续重试，单行/短菜单会永久保持原生样式。
         if (rows.isEmpty() || labels.all { it.isBlank() }) {
+            // 退回原生菜单：show hook 已经先把内容设成透明了（防止第一帧闪原生），
+            // 这里必须恢复，否则读不到行时菜单会“隐身”但继续占着窗口。
+            runCatching { content.alpha = 1f }
             diag(content, "glass_fallback rows=${rows.size} labels=$labels")
             return
         }
@@ -557,10 +518,12 @@ class AppMenuHooks(private val module: XposedInterface) {
 
         // 宿主弹窗的 DecorView：要透明的是它，而不是里面的 ListView。
         val hostDecor = runCatching { content.rootView }.getOrNull()
+        val icons = if (HookPrefs.appMenuIcons()) rows.map { rowIcon(it) } else List(rows.size) { null }
         val entries = rows.mapIndexed { index, row ->
             GlassMenuOverlay.Entry(
                 label = labels[index],
                 enabled = row.isEnabled,
+                iconDrawable = icons[index],
                 onClick = {
                     if (clickHostRow(list, row)) {
                         content.postDelayed({
@@ -568,7 +531,10 @@ class AppMenuHooks(private val module: XposedInterface) {
                         }, 80L)
                     } else {
                         // 点击没被宿主接住：把宿主菜单恢复出来，至少不让用户卡在空白里。
+                        // 之前只在 presentMenu 里关掉过输入/焦点（setHostInputEnabled），
+                        // 只恢复 alpha 会得到「菜单看得见但点不动」，必须一起打开。
                         hostDecor?.alpha = 1f
+                        setHostInputEnabled(content, true)
                     }
                 },
             )
@@ -756,6 +722,37 @@ class AppMenuHooks(private val module: XposedInterface) {
         }
         return label
     }
+
+    /**
+     * 菜单项左侧的图标。
+     *
+     * 框架菜单（`ListMenuItemView`）的图标在 `android.R.id.icon`；
+     * Chromium 的 `KeyboardAccessibleListView` 是自绘行，没有固定 id，取第一个带图的 ImageView。
+     *
+     * 返回**复制**出来的 Drawable：宿主行可能被复用/回收，直接持有原实例会在菜单还没收起时变样。
+     */
+    private fun rowIcon(row: View): Drawable? = runCatching {
+        val direct = row.findViewById<View>(android.R.id.icon) as? ImageView
+        val image = direct?.takeIf { it.drawable != null } ?: firstIconView(row)
+        image?.drawable?.constantState?.newDrawable()?.mutate()
+    }.getOrNull()
+
+    private fun firstIconView(root: View): ImageView? {
+        if (root is ImageView && root.drawable != null) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                firstIconView(root.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /** 文字按钮菜单的图标：TextView 自带的 compound drawable（自动填充/选择栏常用）。 */
+    private fun textIcon(text: TextView): Drawable? = runCatching {
+        val icon = text.compoundDrawablesRelative.firstOrNull { it != null }
+            ?: text.compoundDrawables.firstOrNull { it != null }
+        icon?.constantState?.newDrawable()?.mutate()
+    }.getOrNull()
 
     /** ListView 里真正的菜单项（跳过分隔线之类的装饰行）。 */
     private fun menuRows(list: ListView): List<View> {

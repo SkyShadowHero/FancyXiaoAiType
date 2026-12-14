@@ -27,6 +27,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import io.github.skyshadowhero.fancypad.BuildConfig
+import io.github.skyshadowhero.fancypad.data.UpdateCheckResult
+import io.github.skyshadowhero.fancypad.data.UpdateRepository
 import io.github.skyshadowhero.fancypad.ui.state.CursorConnectionEffect
 import io.github.skyshadowhero.fancypad.L
 import io.github.skyshadowhero.fancypad.PrefKeys
@@ -246,6 +248,33 @@ fun AppShell(
         }
     }
 
+    /** 首页「检查更新」磁贴：和启动时那次自动检查共用同一份 uiState。 */
+    fun checkUpdate() {
+        L.i("event=update_check_manual")
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { UpdateRepository.check(BuildConfig.VERSION_NAME) }
+            }
+            result.onSuccess { checked ->
+                when (checked) {
+                    is UpdateCheckResult.Available -> {
+                        uiState.latestRelease = checked.release
+                        uiState.updateAvailable = true
+                        L.i("event=update_available tag=${checked.release.tag}")
+                        miuixSnackbar.showSnackbar("发现新版本 ${checked.release.tag}")
+                    }
+
+                    is UpdateCheckResult.UpToDate -> {
+                        uiState.updateAvailable = false
+                        miuixSnackbar.showSnackbar("已是最新版本")
+                    }
+                }
+            }.onFailure {
+                miuixSnackbar.showSnackbar("检查更新失败：${it.message ?: "网络错误"}")
+            }
+        }
+    }
+
     // 最外层 Scaffold 同时包含页面和悬浮底栏：Snackbar 会自动让开底栏，Dialog 则由
     // overlay host 最后绘制在所有内容之上。
     val barBackdrop = rememberTopBlurBackdrop()
@@ -270,19 +299,11 @@ fun AppShell(
                 ),
             ) {
                 // 用 targetPage：点击瞬间就指向目标页，胶囊立刻开始动；settledPage 会慢半拍。
-                when (BottomBarStyle.entries.getOrElse(uiState.bottomBarStyle) { BottomBarStyle.Glass }) {
-                    BottomBarStyle.Glass -> GlassRootBottomBar(
-                        selectedIndex = pagerState.targetPage,
-                        onSelect = ::selectRootTab,
-                        backdrop = barBackdrop,
-                    )
-                    BottomBarStyle.Classic -> AppBottomBar(
-                        selectedIndex = pagerState.targetPage,
-                        onSelect = ::selectRootTab,
-                        modifier = Modifier,
-                        backdrop = barBackdrop,
-                    )
-                }
+                GlassRootBottomBar(
+                    selectedIndex = pagerState.targetPage,
+                    onSelect = ::selectRootTab,
+                    backdrop = barBackdrop,
+                )
             }
         },
     ) {
@@ -311,6 +332,7 @@ fun AppShell(
                 gapMaxLand = gapMaxLand,
                 gapMaxPort = gapMaxPort,
                 onForceStopApps = ::startForceStop,
+                onCheckUpdate = ::checkUpdate,
                 onBack = { pop() },
                 onPush = { push(it) },
             )
@@ -333,6 +355,7 @@ private fun MiuixShell(
     gapMaxLand: Float,
     gapMaxPort: Float,
     onForceStopApps: (Set<String>) -> Unit,
+    onCheckUpdate: () -> Unit,
     onBack: () -> Unit,
     onPush: (NavKey) -> Unit,
 ) {
@@ -353,6 +376,7 @@ private fun MiuixShell(
             gapMaxPort = gapMaxPort,
             padding = padding,
             onForceStopApps = onForceStopApps,
+            onCheckUpdate = onCheckUpdate,
             onBack = onBack,
             onPush = onPush,
             showRootBottomBar = showRootBottomBar,
@@ -373,6 +397,7 @@ private fun MiuixPageHost(
     gapMaxPort: Float,
     padding: PaddingValues,
     onForceStopApps: (Set<String>) -> Unit,
+    onCheckUpdate: () -> Unit,
     onBack: () -> Unit,
     onPush: (NavKey) -> Unit,
     showRootBottomBar: Boolean,
@@ -402,6 +427,7 @@ private fun MiuixPageHost(
                 gapMaxLand = gapMaxLand,
                 gapMaxPort = gapMaxPort,
                 onForceStopApps = onForceStopApps,
+                onCheckUpdate = onCheckUpdate,
                 onBack = onBack,
                 onPush = onPush,
                 showRootBottomBar = showRootBottomBar,
@@ -426,6 +452,7 @@ private fun NavPages(
     gapMaxLand: Float,
     gapMaxPort: Float,
     onForceStopApps: (Set<String>) -> Unit,
+    onCheckUpdate: () -> Unit,
     onBack: () -> Unit,
     onPush: (NavKey) -> Unit,
     showRootBottomBar: Boolean,
@@ -502,8 +529,8 @@ private fun NavPages(
                             runningTargets = runningTargets,
                             padding = padding,
                             scaffoldPadding = LocalPageScaffoldPadding.current,
+                            onCheckUpdate = onCheckUpdate,
                             onOpenScope = { scope -> onPush(RouteDomain(scope)) },
-                            onOpenTheme = { onPush(RouteTheme) },
                             onOpenCredits = { onPush(RouteCredits) },
                         )
                     }
@@ -550,15 +577,6 @@ private fun NavPages(
                             onPush = { onPush(it) },
                         )
                     }
-                }
-            }
-            entry<RouteTheme>(swipeDismiss = NavSwipeDirection.LeftToRight) {
-                PageSurface(route = RouteTheme, scaffoldPadding = pagePadding) {
-                    ThemeSettingsPage(
-                        uiState = uiState,
-                        padding = padding,
-                        scaffoldPadding = LocalPageScaffoldPadding.current,
-                    )
                 }
             }
             entry<RouteCredits>(swipeDismiss = NavSwipeDirection.LeftToRight) {
@@ -720,8 +738,8 @@ private fun RootPager(
     runningTargets: List<io.github.libxposed.service.HookedTarget>,
     padding: PaddingValues,
     scaffoldPadding: PaddingValues,
+    onCheckUpdate: () -> Unit,
     onOpenScope: (AppScope) -> Unit,
-    onOpenTheme: () -> Unit,
     onOpenCredits: () -> Unit,
 ) {
     val tabScope = rememberCoroutineScope()
@@ -739,6 +757,7 @@ private fun RootPager(
                 uiState = uiState,
                 scopePackages = scopePackages,
                 runningTargets = runningTargets,
+                onCheckUpdate = onCheckUpdate,
                 onOpenScope = onOpenScope,
                 onOpenFeatures = openFeatures,
                 padding = padding,
@@ -753,8 +772,7 @@ private fun RootPager(
             )
 
             RootTab.Info -> InfoPage(
-                scopePackages = scopePackages,
-                onTheme = onOpenTheme,
+                uiState = uiState,
                 onCredits = onOpenCredits,
                 padding = padding,
                 scaffoldPadding = scaffoldPadding,

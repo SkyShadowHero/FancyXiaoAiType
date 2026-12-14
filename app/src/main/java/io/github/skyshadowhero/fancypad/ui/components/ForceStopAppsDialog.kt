@@ -36,9 +36,37 @@ fun ForceStopAppsDialogAction(
     packages: Set<String>,
     onForceStop: (Set<String>) -> Unit,
 ) {
-    val context = LocalContext.current
     val backdrop = LocalPageBackdrop.current
     var showDialog by remember { mutableStateOf(false) }
+
+    ForceStopActionButton(
+        onClick = { showDialog = true },
+        backdrop = backdrop,
+    )
+
+    ForceStopAppsDialog(
+        packages = packages,
+        onForceStop = onForceStop,
+        show = showDialog,
+        onDismissRequest = { showDialog = false },
+    )
+}
+
+/**
+ * 选择要强制关闭的应用的弹窗。
+ *
+ * 从 [ForceStopAppsDialogAction] 里拆出来，首页的「强制停止」磁贴也复用它 ——
+ * 两处入口行为必须一致（同样的应用清单、同样的勾选与确认流程）。
+ */
+@Composable
+fun ForceStopAppsDialog(
+    packages: Set<String>,
+    onForceStop: (Set<String>) -> Unit,
+    show: Boolean,
+    onDismissRequest: () -> Unit,
+) {
+    val context = LocalContext.current
+    val backdrop = LocalPageBackdrop.current
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var apps by remember(packages) {
         mutableStateOf(forceStopApps(packages, emptyMap()))
@@ -53,23 +81,17 @@ fun ForceStopAppsDialogAction(
         selected = selected.intersect(available)
     }
 
-    ForceStopActionButton(
-        onClick = {
-            selected = emptySet()
-            showDialog = true
-        },
-        backdrop = backdrop,
-    )
+    fun dismiss() {
+        selected = emptySet()
+        onDismissRequest()
+    }
 
     GlassDialog(
-        show = showDialog,
+        show = show,
         backdrop = backdrop,
         title = "选择要强制关闭的应用",
         summary = "可多选，需要 Root 授权。普通应用关闭后不会自动重新打开。",
-        onDismissRequest = {
-            showDialog = false
-            selected = emptySet()
-        },
+        onDismissRequest = ::dismiss,
     ) {
         // 整个内容区限制高度，按钮先占位，列表只使用剩余空间并在需要时滚动。
         // weight(fill = false) 让短列表按内容收缩，不会把 Dialog 强制拉到满高。
@@ -112,10 +134,7 @@ fun ForceStopAppsDialogAction(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 GlassDialogButton(
-                    onClick = {
-                        showDialog = false
-                        selected = emptySet()
-                    },
+                    onClick = ::dismiss,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(text = "取消", style = MiuixTheme.textStyles.button)
@@ -123,8 +142,7 @@ fun ForceStopAppsDialogAction(
                 GlassDialogButton(
                     onClick = {
                         val targets = selected
-                        showDialog = false
-                        selected = emptySet()
+                        dismiss()
                         onForceStop(targets)
                     },
                     modifier = Modifier.weight(1f),

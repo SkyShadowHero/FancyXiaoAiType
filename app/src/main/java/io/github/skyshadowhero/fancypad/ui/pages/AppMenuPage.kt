@@ -87,10 +87,18 @@ fun AppMenuPage(
                         uiState.save { e -> e.putBoolean(PrefKeys.APPMENU_ENABLED, checked) }
                     },
                     title = "柔光玻璃菜单",
-                    summary = "换成 Miuix 柔光玻璃菜单：24dp 圆角、泛光描边、阴影与展开动画，" +
-                        "不采样背景（无背景模糊，保留动画模糊）。需把应用加进作用域并强停一次",
+                    summary = "把目标应用的弹出菜单换成柔光玻璃样式；需加入作用域并强停应用",
                 )
                 VerticalReveal(visible = uiState.appMenuEnabled) {
+                    SwitchPreference(
+                        checked = uiState.appMenuIcons,
+                        onCheckedChange = { checked ->
+                            uiState.appMenuIcons = checked
+                            uiState.save { e -> e.putBoolean(PrefKeys.APPMENU_ICONS, checked) }
+                        },
+                        title = "显示菜单图标",
+                        summary = "菜单项自带图标时一并显示",
+                    )
                     ArrowPreference(
                         title = "生效的应用",
                         summary = runCatching {

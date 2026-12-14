@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -11,8 +12,16 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
@@ -21,22 +30,30 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
@@ -55,14 +72,23 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.skyshadowhero.fancypad.L
 import io.github.skyshadowhero.fancypad.hooks.Diag
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.squircle.squircleClip
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.LocalDisplayCutoutFixEnabled
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
+import top.yukonga.miuix.kmp.utils.MiuixIndication
 
 /**
  * 右键菜单的宿主：**直接跑 Miuix 自己的下拉菜单组件**，不是照着画。
@@ -109,10 +135,18 @@ import top.yukonga.miuix.kmp.theme.ThemeController
  */
 internal class GlassMenuOverlay(private val hostView: View) {
 
-    /** 一个菜单项：文字 + 是否可用（灰掉）+ 点击后做什么。 */
+    /**
+     * 一个菜单项：文字 + 是否可用（灰掉）+ 可选图标 + 点击后做什么。
+     *
+     * 图标有两种来源：
+     * - [icon]：Miuix 符号转成的 `ImageVector`（文件管理器用，按 key 固定映射）；
+     * - [iconDrawable]：宿主菜单行自己带的 Drawable（应用右键菜单用，原样镜像，不做换图）。
+     */
     internal class Entry(
         val label: String,
         val enabled: Boolean = true,
+        val icon: ImageVector? = null,
+        val iconDrawable: Drawable? = null,
         val onClick: () -> Unit,
     )
 
@@ -427,11 +461,15 @@ private fun MenuContent(overlay: GlassMenuOverlay) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             overlay.entries.forEach { entry ->
                                 key(entry) {
-                                    GlassPopupItem(
-                                        text = entry.label,
-                                        enabled = entry.enabled,
-                                        onClick = { overlay.activate(entry) },
-                                    )
+                                    if (entry.icon != null || entry.iconDrawable != null) {
+                                        GlassMenuIconItem(entry) { overlay.activate(entry) }
+                                    } else {
+                                        GlassPopupItem(
+                                            text = entry.label,
+                                            enabled = entry.enabled,
+                                            onClick = { overlay.activate(entry) },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -439,6 +477,108 @@ private fun MenuContent(overlay: GlassMenuOverlay) {
                 }
             }
         }
+    }
+}
+
+/**
+ * 带图标的菜单项：排版与 [GlassPopupItem] 逐项对齐（同样的行高、内边距、按压底色、
+ * 文字样式与尾部占位），只是把图标换成任意 `Painter` —— 这样宿主菜单行自带的
+ * Drawable 也能原样显示，而不被迫换成 Miuix 符号。
+ *
+ * Miuix 的 `GlassPopupItem` 只接受 `ImageVector`，没法直接塞 `Drawable`，所以这里复刻一份；
+ * 所有尺寸都取自 [GlassPopupDefaults]，不写死数值。
+ */
+@Composable
+private fun GlassMenuIconItem(entry: GlassMenuOverlay.Entry, onClick: () -> Unit) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressedColor = GlassPopupDefaults.itemPressedColor()
+    val itemIndication = remember(pressedColor) {
+        MiuixIndication(
+            color = pressedColor.copy(alpha = 1f),
+            pressAlpha = pressedColor.alpha,
+        )
+    }
+    val contentColor = MiuixTheme.colorScheme.onSurfaceContainer
+    val color = if (entry.enabled) contentColor else contentColor.copy(alpha = 0.4f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = GlassPopupDefaults.ItemMinHeight)
+            .padding(horizontal = GlassPopupDefaults.ItemPressInset)
+            .squircleClip(GlassPopupDefaults.ItemPressRadius)
+            .selectable(
+                selected = false,
+                enabled = entry.enabled,
+                interactionSource = interactionSource,
+                indication = itemIndication,
+            ) { onClick() }
+            .padding(
+                horizontal = GlassPopupDefaults.ItemPaddingHorizontal -
+                    GlassPopupDefaults.ItemPressInset,
+                vertical = GlassPopupDefaults.ItemPaddingVertical,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val iconModifier = Modifier
+            .padding(end = GlassPopupDefaults.ItemIconGap)
+            .size(GlassPopupDefaults.ItemIconSize)
+        val drawable = entry.iconDrawable
+        val vector = entry.icon
+        when {
+            drawable != null -> MiuixIcon(
+                painter = remember(drawable) { DrawablePainter(drawable) },
+                contentDescription = null,
+                modifier = iconModifier.graphicsLayer {
+                    alpha = if (entry.enabled) 1f else 0.4f
+                },
+                // 宿主图标可能自带颜色/是多色的，不做 tint，只按可用状态调透明度。
+                tint = Color.Unspecified,
+            )
+
+            vector != null -> MiuixIcon(
+                imageVector = vector,
+                contentDescription = null,
+                modifier = iconModifier,
+                tint = color,
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            MiuixText(
+                text = entry.label,
+                fontSize = MiuixTheme.textStyles.body1.fontSize,
+                fontWeight = FontWeight.Medium,
+                color = color,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        // 与 GlassPopupItem 一致：勾选图标始终占位，未选中时透明。
+        MiuixIcon(
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok, weight = SymbolWeights.Max),
+            contentDescription = null,
+            modifier = Modifier
+                .padding(start = GlassPopupDefaults.ItemIconGap)
+                .size(GlassPopupDefaults.ItemTickSize),
+            tint = Color.Transparent,
+        )
+    }
+}
+
+/** 把 `Drawable` 画进 Compose 的 [Painter]；不做 tint，颜色由 Drawable 自己决定。 */
+private class DrawablePainter(private val drawable: Drawable) : Painter() {
+
+    override val intrinsicSize: Size
+        get() = if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
+            Size(drawable.intrinsicWidth.toFloat(), drawable.intrinsicHeight.toFloat())
+        } else {
+            Size.Unspecified
+        }
+
+    override fun DrawScope.onDraw() {
+        val old = drawable.copyBounds()
+        drawable.setBounds(0, 0, size.width.toInt(), size.height.toInt())
+        drawable.draw(drawContext.canvas.nativeCanvas)
+        drawable.bounds = old
     }
 }
 

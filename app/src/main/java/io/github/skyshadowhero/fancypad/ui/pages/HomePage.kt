@@ -4,6 +4,12 @@ import io.github.skyshadowhero.fancypad.ui.*
 import io.github.skyshadowhero.fancypad.ui.components.*
 import io.github.skyshadowhero.fancypad.ui.navigation.*
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,20 +24,34 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.skyshadowhero.fancypad.BuildConfig
 import io.github.skyshadowhero.fancypad.RemoteConfig
+import io.github.skyshadowhero.fancypad.data.REPOSITORY_URL
 import io.github.skyshadowhero.fancypad.ui.ds.*
+import io.github.skyshadowhero.fancypad.ui.icon.AppIcons
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -53,6 +73,7 @@ fun HomePage(
     uiState: AppUiState,
     scopePackages: Set<String>,
     runningTargets: List<io.github.libxposed.service.HookedTarget>,
+    onCheckUpdate: () -> Unit,
     onOpenScope: (AppScope) -> Unit,
     onOpenFeatures: () -> Unit,
     padding: PaddingValues,
@@ -61,6 +82,7 @@ fun HomePage(
     val running = runningTargets
     val api = RemoteConfig.apiVersion()
     val framework = RemoteConfig.frameworkName()
+    val uriHandler = LocalUriHandler.current
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(padding),
@@ -85,26 +107,296 @@ fun HomePage(
                     (uiState.serviceReady == true && !uiState.scopeKnown),
                 framework = framework,
                 api = api,
-                scopeCount = scopePackages.size,
-                runningCount = running.size,
-                staleCount = running.count {
-                    it.state == io.github.libxposed.service.HookedTarget.State.STALE
-                },
+                frameworkConnected = framework != null,
                 updateAvailable = uiState.updateAvailable,
                 latestVersionTag = uiState.latestRelease?.tag,
             )
         }
 
-        // 功能域列表只在「功能」页出现，首页不再重复一份（这里只留一句引导）
+        // ---------------- 更新提示（仅有新版时出现） ----------------
+        val release = uiState.latestRelease
+        if (uiState.updateAvailable && release != null) {
+            item {
+                MiuixCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = MiuixCardDefaults.defaultColors(color = Color(0xFFE8F1FF)),
+                    insideMargin = PaddingValues(0.dp),
+                    onClick = { runCatching { uriHandler.openUri(release.downloadUrl) } },
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp),
+                            tint = Color(0xFF1B6FE0),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "新版本 ${release.tag} 可用",
+                                style = DsTheme.textStyles.body1,
+                                color = Color(0xFF111111),
+                            )
+                            Text(
+                                text = "点击前往发布页下载",
+                                style = DsTheme.textStyles.footnote1,
+                                color = Color(0xFF626262),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------------- 概览数据 ----------------
+        item {
+            HomeKpiCard(
+                enabledScopes = AppScope.entries.count { it.enabledIn(uiState) },
+                totalScopes = AppScope.entries.size,
+                scopeCount = scopePackages.size,
+                injected = running.size,
+                stale = running.count {
+                    it.state == io.github.libxposed.service.HookedTarget.State.STALE
+                },
+            )
+        }
+
+        // ---------------- 功能入口（磁贴） ----------------
+        item { SmallTitle("功能") }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppScope.entries.chunked(3).forEach { rowScopes ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rowScopes.forEach { scope ->
+                            val available = scope.inScope(scopePackages)
+                            HomeScopeTile(
+                                scope = scope,
+                                health = scope.health(uiState, scopePackages, running),
+                                modifier = Modifier.weight(1f),
+                                onClick = { if (available) onOpenScope(scope) else onOpenFeatures() },
+                            )
+                        }
+                        repeat(3 - rowScopes.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+
+        // 磁贴只是快捷入口；完整的开关列表仍然从这里进「功能」页。
         item {
             Card {
                 ArrowPreference(
                     title = "功能设置",
+                    summary = "完整的功能开关列表",
                     onClick = onOpenFeatures,
                 )
             }
         }
+
+        // ---------------- 快捷操作 ----------------
+        item { SmallTitle("快捷操作") }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HomeActionTile(
+                    label = "检查更新",
+                    icon = AppIcons.Refresh,
+                    modifier = Modifier.weight(1f),
+                    onClick = onCheckUpdate,
+                )
+                HomeActionTile(
+                    label = "GitHub",
+                    icon = AppIcons.Link,
+                    modifier = Modifier.weight(1f),
+                    onClick = { runCatching { uriHandler.openUri(REPOSITORY_URL) } },
+                )
+            }
+        }
     }
+}
+
+/** 四宫格数据卡：已开启 / 作用域 / 注入进程 / 需重启。 */
+@Composable
+private fun HomeKpiCard(
+    enabledScopes: Int,
+    totalScopes: Int,
+    scopeCount: Int,
+    injected: Int,
+    stale: Int,
+) {
+    Card {
+        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+            HomeKpiCell("$enabledScopes/$totalScopes", "已开启", Modifier.weight(1f))
+            HomeKpiCell("$scopeCount", "作用域", Modifier.weight(1f))
+            HomeKpiCell("$injected", "注入进程", Modifier.weight(1f))
+            HomeKpiCell(
+                value = "$stale",
+                label = "需重启",
+                modifier = Modifier.weight(1f),
+                valueColor = if (stale > 0) Color(0xFFF2A33C) else null,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeKpiCell(
+    value: String,
+    label: String,
+    modifier: Modifier,
+    valueColor: Color? = null,
+) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = DsTheme.textStyles.headline,
+            color = valueColor ?: DsTheme.colorScheme.onBackground,
+            maxLines = 1,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = DsTheme.textStyles.footnote1,
+            color = DsTheme.colorScheme.onBackgroundVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 首页磁贴的按压遮罩：按下时叠一层随按压淡入淡出的半透明遮罩。
+ *
+ * 首页只有顶部状态大卡片保留 Tilt；其余卡片都不再倾斜，只做这层遮罩。
+ * 这里只观察指针、不消费事件，所以不会抢掉 Card 自己的点击。
+ */
+@Composable
+private fun Modifier.tilePressMask(): Modifier {
+    var pressed by remember { mutableStateOf(false) }
+    val alpha by animateFloatAsState(
+        targetValue = if (pressed) 0.08f else 0f,
+        animationSpec = tween(durationMillis = 120),
+        label = "homeTilePressMask",
+    )
+    val maskColor = if (DsTheme.colorScheme.isDark) Color.White else Color.Black
+    return this
+        .drawWithContent {
+            drawContent()
+            if (alpha > 0f) {
+                drawRoundRect(
+                    color = maskColor.copy(alpha = alpha),
+                    cornerRadius = CornerRadius(16.dp.toPx()),
+                )
+            }
+        }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                pressed = true
+                waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                pressed = false
+            }
+        }
+}
+
+/** 快捷操作磁贴：左侧图标 + 文字，和功能域的方形磁贴区分开。 */
+@Composable
+private fun HomeActionTile(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    MiuixCard(
+        modifier = modifier.tilePressMask(),
+        insideMargin = PaddingValues(0.dp),
+        onClick = onClick,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(text = label, style = DsTheme.textStyles.body1, maxLines = 1)
+        }
+    }
+}
+
+/** 功能域磁贴：图标 + 名称 + 右上角状态点。 */
+@Composable
+private fun HomeScopeTile(
+    scope: AppScope,
+    health: ScopeHealth,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val available = health != ScopeHealth.Missing
+    MiuixCard(
+        modifier = modifier.tilePressMask(),
+        insideMargin = PaddingValues(0.dp),
+        onClick = onClick,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box {
+                ScopeIcon(scope, enabled = available)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 6.dp, y = (-4).dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(health.dotColor()),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = scope.label,
+                style = DsTheme.textStyles.footnote1,
+                color = if (available) {
+                    DsTheme.colorScheme.onBackground
+                } else {
+                    DsTheme.colorScheme.onBackgroundVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** 功能域在首页磁贴上的状态。 */
+private enum class ScopeHealth { Active, Pending, Stale, Off, Missing }
+
+private fun AppScope.health(
+    uiState: AppUiState,
+    scopePackages: Set<String>,
+    targets: List<io.github.libxposed.service.HookedTarget>,
+): ScopeHealth {
+    if (!inScope(scopePackages)) return ScopeHealth.Missing
+    if (!enabledIn(uiState)) return ScopeHealth.Off
+    if (staleCount(targets) > 0) return ScopeHealth.Stale
+    val active = targets.count {
+        it.state == io.github.libxposed.service.HookedTarget.State.UP_TO_DATE &&
+            matchesProcess(it.processName)
+    }
+    return if (active > 0) ScopeHealth.Active else ScopeHealth.Pending
+}
+
+private fun ScopeHealth.dotColor(): Color = when (this) {
+    // 生效中 / 已启用但进程还没起来：都算正常（绿）。用户开了开关却看到灰点会以为没开。
+    ScopeHealth.Active, ScopeHealth.Pending -> Color(0xFF2ECC71)
+    ScopeHealth.Stale -> Color(0xFFF2A33C)
+    ScopeHealth.Missing -> Color(0xFFF04438)
+    ScopeHealth.Off -> Color(0xFF9A9AA2)
 }
 
 @Composable
@@ -113,9 +405,7 @@ private fun HomeStatusCard(
     connecting: Boolean = false,
     framework: String?,
     api: Int?,
-    scopeCount: Int,
-    runningCount: Int,
-    staleCount: Int,
+    frameworkConnected: Boolean,
     updateAvailable: Boolean = false,
     latestVersionTag: String? = null,
 ) {
@@ -135,7 +425,8 @@ private fun HomeStatusCard(
     val statusText = if (framework == null) {
         "未连接到 LSPosed 框架，所有功能都不会生效。"
     } else {
-        "$framework（API $api）· 作用域 $scopeCount 个包 · 已注入 $runningCount 个进程"
+        // 作用域包数 / 注入进程数已经由下面的 chips 展示，这里不重复。
+        "$framework（API $api）"
     }
 
     MiuixCard(
@@ -147,7 +438,7 @@ private fun HomeStatusCard(
     ) {
         HomeStatusCardContent(
             connecting, healthy, statusAccent, primaryText, secondaryText,
-            statusText, staleCount, updateAvailable, latestVersionTag,
+            statusText, updateAvailable, latestVersionTag, frameworkConnected,
         )
     }
 }
@@ -160,9 +451,9 @@ private fun HomeStatusCardContent(
     primaryText: Color,
     secondaryText: Color,
     statusText: String,
-    staleCount: Int,
     updateAvailable: Boolean,
     latestVersionTag: String?,
+    frameworkConnected: Boolean,
 ) {
     if (connecting) {
         // 还在等 LSPosed 服务绑定：中性提示，不做「未激活」的判断
@@ -187,7 +478,14 @@ private fun HomeStatusCardContent(
     }
 
     if (!healthy) {
-        // 「模块未激活」：标题 + 一句指引 + 右侧大图标（与参考设计一致）
+        // 两种未生效：框架没连上，或者连上了但还没给模块勾作用域。
+        // 之前统一写「启用并重启系统界面」是不对的：本模块注入的是各目标应用，不需要重启系统界面。
+        val title = if (frameworkConnected) "尚未配置作用域" else "未连接到 LSPosed"
+        val hint = if (frameworkConnected) {
+            "请在 LSPosed 中为本模块勾选目标应用，勾选后重启对应应用即可生效"
+        } else {
+            "请确认 LSPosed 已安装并启用，然后重新打开本应用"
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -196,10 +494,10 @@ private fun HomeStatusCardContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("模块未激活", style = DsTheme.textStyles.headline, color = primaryText)
+                Text(title, style = DsTheme.textStyles.headline, color = primaryText)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "请在 LSPosed 中启用并重启系统界面",
+                    hint,
                     style = DsTheme.textStyles.body1,
                     color = primaryText,
                 )
@@ -241,14 +539,6 @@ private fun HomeStatusCardContent(
             Spacer(Modifier.height(16.dp))
             Text(if (healthy) "LSPosed" else "LSPosed 未连接", style = DsTheme.textStyles.body1, color = primaryText)
             Text(statusText, style = DsTheme.textStyles.footnote1, color = secondaryText)
-            if (staleCount > 0) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "$staleCount 个进程仍在运行旧代码，重启后生效。",
-                    style = DsTheme.textStyles.footnote1,
-                    color = secondaryText,
-                )
-            }
         }
         Spacer(Modifier.width(10.dp))
         Box(
@@ -349,20 +639,17 @@ internal fun AppScope.enabledIn(s: AppUiState): Boolean = when (this) {
         s.candidateEnabled || s.floatBarEnabled || s.stylusEnabled
 
     AppScope.Cursor -> s.cursorEnabled
-    AppScope.Parallel -> s.embeddingEnabled
+    // 平板动画修复有整域总开关：总开关 + 至少一个子功能打开才算「已启用」，
+    // 这样首页小绿点不会因为某个子开关残留而误导。
+    AppScope.Parallel -> s.parallelEnabled && (
+        s.embeddingEnabled || s.embeddingRatioEnabled || s.hyperViewScaleEnabled
+        )
     AppScope.Caption -> s.captionEnabled || s.captionCloseAsMinus || s.captionForceClose ||
         s.captionHideCurrentState || s.captionAlwaysNewWindow || s.captionHideDots
 
     AppScope.AppMenu -> s.appMenuEnabled
 
     AppScope.FileManager -> s.fileMgrEnabled
-}
-
-/** 这个域对应的进程里，正在跑当前代码的个数。 */
-internal fun AppScope.runningCount(
-    targets: List<io.github.libxposed.service.HookedTarget>,
-): Int = targets.count {
-    it.state == io.github.libxposed.service.HookedTarget.State.UP_TO_DATE && matchesProcess(it.processName)
 }
 
 /** 还跑着旧代码的进程数。 */
@@ -383,20 +670,4 @@ private fun AppScope.matchesProcess(name: String): Boolean {
         AppScope.AppMenu -> host != "com.xiaomi.type" && host != "system" &&
             host != "system_server" && host != "android" && host != "com.android.systemui"
     }
-}
-
-/** 卡片副标题：把「缺作用域 / 未启用 / 已启用但没生效 / 生效中」说成人话。 */
-private fun AppScope.statusText(
-    available: Boolean,
-    missing: List<String>,
-    enabled: Boolean,
-    injected: Int,
-    stale: Int,
-): String = when {
-    !available -> "未加入作用域：" + missing.joinToString("、")
-    this == AppScope.AppMenu && !enabled -> "需把目标应用加入作用域并在此开启"
-    !enabled -> "已就绪，未启用"
-    stale > 0 -> "需重启：$stale 个进程仍运行旧代码"
-    injected > 0 -> "生效中"
-    else -> "已启用，等待进程启动"
 }

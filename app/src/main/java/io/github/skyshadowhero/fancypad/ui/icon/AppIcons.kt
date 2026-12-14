@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.icon.symbol.Desktop
+import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.icon.symbol.DrawerListHandle
 import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.icon.symbol.GridView
@@ -13,6 +14,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.KeyboardMouseSharing
 import top.yukonga.miuix.kmp.icon.symbol.KeyboardStylus
 import top.yukonga.miuix.kmp.icon.symbol.Layers
+import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.icon.symbol.ListView
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Settings
@@ -55,6 +57,10 @@ internal object AppIcons {
     val Tune: ImageVector = MiuixIcons.Symbol.Tune.toImageVector()
     val Layers: ImageVector = MiuixIcons.Symbol.Layers.toImageVector()
     val List: ImageVector = MiuixIcons.Symbol.ListView.toImageVector()
+
+    /** 快捷操作：下载 / 外链。 */
+    val Download: ImageVector = MiuixIcons.Symbol.Download.toImageVector()
+    val Link: ImageVector = MiuixIcons.Symbol.Link.toImageVector()
 
     /** 小爱输入法 · 虚拟键盘。 */
     val KeyboardStylus: ImageVector = MiuixIcons.Symbol.KeyboardStylus.toImageVector()

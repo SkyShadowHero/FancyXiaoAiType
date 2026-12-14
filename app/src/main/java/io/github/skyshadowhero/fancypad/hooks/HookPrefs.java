@@ -36,6 +36,8 @@ public final class HookPrefs {
 
     // ---- 快照（Hook 侧只读这些字段） ----
     private static volatile boolean cursorEnabled = false;
+    /** 平板动画修复总开关；关掉后本域所有子功能一律不生效。 */
+    private static volatile boolean parallelEnabled = false;
     private static volatile boolean embeddingEnabled = false;
     private static volatile boolean folmeDisabled = false;
     private static volatile boolean mergeDisabled = false;
@@ -69,13 +71,10 @@ public final class HookPrefs {
     /** 隐藏三个控制点（不画，但点击区域还在）。 */
     private static volatile boolean captionHideDots = false;
     private static volatile boolean appMenuEnabled = false;
-    private static volatile boolean appMenuWebviewEnabled = false;
-    /** 生效白名单（空串 = 不限制）。只读字符串，判断时按逗号切分。 */
+    /** 菜单项是否显示宿主自带的图标。 */
+    private static volatile boolean appMenuIcons = PrefKeys.APPMENU_ICONS_DEFAULT;
+    /** 生效白名单（空串 = 谁都不生效）。只读字符串，判断时按逗号切分。 */
     private static volatile String appMenuApps = "";
-    private static volatile float appMenuCornerDp = PrefKeys.APPMENU_CORNER_DEFAULT;
-    private static volatile float appMenuTextSp = PrefKeys.APPMENU_TEXT_DEFAULT;
-    private static volatile float appMenuPaddingHDp = PrefKeys.APPMENU_PADDING_H_DEFAULT;
-    private static volatile float appMenuPaddingVDp = PrefKeys.APPMENU_PADDING_V_DEFAULT;
     /** 文件管理器（com.android.fileexplorer）键鼠适配总开关。 */
     private static volatile boolean fileManagerEnabled = PrefKeys.FILEMGR_ENABLED_DEFAULT;
     /** 右键菜单显示的操作（逗号分隔）。 */
@@ -88,6 +87,8 @@ public final class HookPrefs {
     private static volatile boolean fileManagerModifierSelect = PrefKeys.FILEMGR_SUB_DEFAULT;
     /** 子开关：鼠标悬浮遮罩与图标跟随。 */
     private static volatile boolean fileManagerHover = PrefKeys.FILEMGR_SUB_DEFAULT;
+    /** 右键菜单是否显示图标。 */
+    private static volatile boolean fileManagerMenuIcons = PrefKeys.FILEMGR_MENU_ICONS_DEFAULT;
     /** 随手写总开关（system_server 与 com.xiaomi.type 两个进程都读）。 */
     private static volatile boolean stylusEnabled = false;
     /** 是否显示随手写操作工具栏；关闭不影响识别。 */
@@ -158,6 +159,10 @@ public final class HookPrefs {
         }
         try {
             cursorEnabled = p.getBoolean(PrefKeys.CURSOR_ENABLED, false);
+        } catch (Throwable ignored) {
+        }
+        try {
+            parallelEnabled = p.getBoolean(PrefKeys.PARALLEL_ENABLED, false);
         } catch (Throwable ignored) {
         }
         try {
@@ -240,29 +245,12 @@ public final class HookPrefs {
         } catch (Throwable ignored) {
         }
         try {
-            appMenuWebviewEnabled = p.getBoolean(PrefKeys.APPMENU_WEBVIEW_ENABLED, false);
-        } catch (Throwable ignored) {
-        }
-        try {
             appMenuApps = p.getString(PrefKeys.APPMENU_APPS, "");
         } catch (Throwable ignored) {
         }
         try {
-            appMenuCornerDp = p.getFloat(PrefKeys.APPMENU_CORNER_DP, PrefKeys.APPMENU_CORNER_DEFAULT);
-        } catch (Throwable ignored) {
-        }
-        try {
-            appMenuTextSp = p.getFloat(PrefKeys.APPMENU_TEXT_SP, PrefKeys.APPMENU_TEXT_DEFAULT);
-        } catch (Throwable ignored) {
-        }
-        try {
-            appMenuPaddingHDp = p.getFloat(
-                    PrefKeys.APPMENU_PADDING_H_DP, PrefKeys.APPMENU_PADDING_H_DEFAULT);
-        } catch (Throwable ignored) {
-        }
-        try {
-            appMenuPaddingVDp = p.getFloat(
-                    PrefKeys.APPMENU_PADDING_V_DP, PrefKeys.APPMENU_PADDING_V_DEFAULT);
+            appMenuIcons = p.getBoolean(
+                    PrefKeys.APPMENU_ICONS, PrefKeys.APPMENU_ICONS_DEFAULT);
         } catch (Throwable ignored) {
         }
         try {
@@ -283,6 +271,11 @@ public final class HookPrefs {
         try {
             fileManagerHover = p.getBoolean(
                     PrefKeys.FILEMGR_HOVER, PrefKeys.FILEMGR_SUB_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            fileManagerMenuIcons = p.getBoolean(
+                    PrefKeys.FILEMGR_MENU_ICONS, PrefKeys.FILEMGR_MENU_ICONS_DEFAULT);
         } catch (Throwable ignored) {
         }
         try {
@@ -348,7 +341,12 @@ public final class HookPrefs {
      */
     public static boolean hyperViewScaleEnabled(XposedInterface module) {
         refreshIfStale(module, STYLUS_REFRESH_MS);
-        return hyperViewScaleEnabled;
+        return parallelEnabled && hyperViewScaleEnabled;
+    }
+
+    /** 平板动画修复总开关（EmbeddingHooks / EmbeddingRatioHooks / HyperViewScaleHooks 共用）。 */
+    public static boolean parallelEnabled() {
+        return parallelEnabled;
     }
 
     public static boolean cursorEnabled() {
@@ -356,11 +354,12 @@ public final class HookPrefs {
     }
 
     public static boolean embeddingEnabled() {
-        return embeddingEnabled;
+        // 总开关没打开时，本域所有子功能一律视为关闭
+        return parallelEnabled && embeddingEnabled;
     }
 
     public static boolean embeddingRatioEnabled() {
-        return embeddingRatioEnabled;
+        return parallelEnabled && embeddingRatioEnabled;
     }
 
     /** 下限；与上限对齐（配置写反时以较小值为准），并夹在 (0, 0.5] 内。 */
@@ -584,11 +583,11 @@ public final class HookPrefs {
         return appMenuEnabled;
     }
 
-    public static boolean appMenuWebviewEnabled() {
-        return appMenuWebviewEnabled;
+    public static boolean appMenuIcons() {
+        return appMenuIcons;
     }
 
-    /** 白名单为空 = 不限制；否则要求包名在列表里。 */
+    /** 白名单为空 = 谁都不生效；否则要求包名在列表里。 */
     public static boolean appMenuAppAllowed(String pkg) {
         String list = appMenuApps;
         // **默认关闭**：没选任何应用 = 谁都不生效（用户要求）。
@@ -602,22 +601,6 @@ public final class HookPrefs {
             }
         }
         return false;
-    }
-
-    public static float appMenuCornerDp() {
-        return appMenuCornerDp;
-    }
-
-    public static float appMenuTextSp() {
-        return appMenuTextSp;
-    }
-
-    public static float appMenuPaddingHDp() {
-        return appMenuPaddingHDp;
-    }
-
-    public static float appMenuPaddingVDp() {
-        return appMenuPaddingVDp;
     }
 
     // ---- 小米文件管理器键鼠适配（文件管理器进程侧） ----
@@ -649,5 +632,9 @@ public final class HookPrefs {
     /** 子开关：鼠标悬浮遮罩与图标跟随。 */
     public static boolean fileManagerHover() {
         return fileManagerHover;
+    }
+
+    public static boolean fileManagerMenuIcons() {
+        return fileManagerMenuIcons;
     }
 }

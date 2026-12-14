@@ -14,8 +14,18 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.compose.ui.graphics.vector.ImageVector
 import io.github.libxposed.api.XposedInterface
 import io.github.skyshadowhero.fancypad.L
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.MoreCircle
+import top.yukonga.miuix.kmp.icon.symbol.MoveFile
+import top.yukonga.miuix.kmp.icon.symbol.Rename
+import top.yukonga.miuix.kmp.icon.symbol.Share
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.WeakHashMap
@@ -106,6 +116,23 @@ class FileManagerHooks(private val module: XposedInterface) {
             MenuAction("detail", "详情"),
             MenuAction("more", "更多"),
         )
+
+        /**
+         * 菜单项图标（Miuix Symbol，按 key 固定映射）。
+         *
+         * 首次用到时才解码符号数据；菜单可能在没有图标的配置下弹出，没必要提前付这份开销。
+         */
+        val MENU_ICONS: Map<String, ImageVector> by lazy {
+            mapOf(
+                "copy" to MiuixIcons.Symbol.Copy.toImageVector(),
+                "send" to MiuixIcons.Symbol.Share.toImageVector(),
+                "move" to MiuixIcons.Symbol.MoveFile.toImageVector(),
+                "delete" to MiuixIcons.Symbol.Delete.toImageVector(),
+                "rename" to MiuixIcons.Symbol.Rename.toImageVector(),
+                "detail" to MiuixIcons.Symbol.Info.toImageVector(),
+                "more" to MiuixIcons.Symbol.MoreCircle.toImageVector(),
+            )
+        }
     }
 
     private data class MenuAction(val key: String, val label: String)
@@ -151,7 +178,8 @@ class FileManagerHooks(private val module: XposedInterface) {
     /** 从侧栏学来的遮罩色（颜色 + 取样时的明暗模式）。 */
     private val learnedMask = WeakHashMap<ViewGroup, Pair<Int, Boolean>>()
 
-    private var pendingMenu: PendingMenu? = null
+    /** 每个列表各自待弹出的右键菜单（按下时记下，UP 之后再弹）。 */
+    private val pendingMenus = WeakHashMap<ViewGroup, PendingMenu>()
 
     /** 正在被我们吃掉的手势。 */
     private val swallowed = WeakHashMap<ViewGroup, Boolean>()
@@ -437,8 +465,7 @@ class FileManagerHooks(private val module: XposedInterface) {
         if (swallowed[rv] == true) {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 swallowed.remove(rv)
-                val pending = pendingMenu
-                pendingMenu = null
+                val pending = pendingMenus.remove(rv)
                 if (pending != null && action == MotionEvent.ACTION_UP) {
                     pending.rv.postDelayed(
                         { runCatching { showContextMenu(pending.rv, pending.item, pending.x, pending.y) } },
@@ -473,7 +500,7 @@ class FileManagerHooks(private val module: XposedInterface) {
                     "pos=${if (child != null) positionOf(rv, child) else -1} " +
                     "parents=${parentChain(rv)} childParents=${child?.let { parentChain(it) }}"
             }
-            if (child != null) pendingMenu = PendingMenu(rv, child, ev.rawX, ev.rawY)
+            if (child != null) pendingMenus[rv] = PendingMenu(rv, child, ev.rawX, ev.rawY)
             swallowed[rv] = true
             flushStats()
             return true
@@ -1273,6 +1300,8 @@ class FileManagerHooks(private val module: XposedInterface) {
      */
     private fun showContextMenu(rv: ViewGroup, item: View, rawX: Float, rawY: Float) {
         val ctx = rv.context
+        // 弹菜单前从框架重读偏好：已注入进程不一定收得到变更通知（见 AppMenuHooks 同款处理）。
+        runCatching { HookPrefs.rebind(module) }
         val enabled = HookPrefs.fileManagerMenuItems()
             .split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         // 完整顺序（含未启用项）；显示时只取出现在 enabled 里的 key，按此顺序排列。
@@ -1293,6 +1322,7 @@ class FileManagerHooks(private val module: XposedInterface) {
             else -> true
         }
 
+        val showIcons = HookPrefs.fileManagerMenuIcons()
         val actions = ArrayList<GlassMenuOverlay.Entry>()
         val actionByKey = MENU_ACTIONS.associateBy { it.key }
         // 按用户排序遍历（顺序字段），只取启用的 key；
@@ -1305,37 +1335,36 @@ class FileManagerHooks(private val module: XposedInterface) {
             actions += GlassMenuOverlay.Entry(
                 label = action.label,
                 enabled = enabledFor(action.key),
+                icon = if (showIcons) MENU_ICONS[action.key] else null,
                 onClick = {
-                dismissMenu()
-                if (action.key == "path") {
-                    runCatching { copyPathToClipboard(rv, item) }
-                } else if (action.key != "more" && runHostActionDirect(rv, item, action.key)) {
-                    // 直接调宿主内部实现：不进多选、不点操作栏/「更多」，界面上什么都不闪。
-                    // 走通了就在这里结束；调不到才退回下面那两条老路。
-                } else if (action.key == "copy" || action.key == "rename" ||
-                    action.key == "detail"
-                ) {
-                    // 这三项在宿主的「更多」里：先选中并展开「更多」，再在它的弹层里按文字点
-                    ensureSelectedForAction(rv, item)
-                    rv.postDelayed({
-                        val activity = ctx as? Activity
-                            ?: (ctx as? ContextWrapper)?.baseContext as? Activity
-                        val decor = activity?.window?.decorView
-                        runCatching { findClickableByText(decor, "更多")?.performClick() }
-                        // 弹层内容可能晚一两帧才绑定，重试几次再放弃
-                        retryClickPopupItem(action.label, attempts = 5)
-                    }, 280L)
-                } else {
-                    // 进多选只是为了「让宿主操作栏的按钮存在」，然后立刻点那个按钮。
-                    ensureSelectedForAction(rv, item)
-                    // 等宿主的选中/操作栏动画走完再点按钮，否则动画被中途截断，看起来就是「闪一下」
-                    rv.postDelayed({
-                        val activity = ctx as? Activity
-                            ?: (ctx as? ContextWrapper)?.baseContext as? Activity
-                        val button = findClickableByText(activity?.window?.decorView, action.label)
-                        runCatching { button?.performClick() }
-                    }, 280L)
-                }
+                    dismissMenu()
+                    if (action.key != "more" && runHostActionDirect(rv, item, action.key)) {
+                        // 直接调宿主内部实现：不进多选、不点操作栏/「更多」，界面上什么都不闪。
+                        // 走通了就在这里结束；调不到才退回下面那两条老路。
+                    } else if (action.key == "copy" || action.key == "rename" ||
+                        action.key == "detail"
+                    ) {
+                        // 这三项在宿主的「更多」里：先选中并展开「更多」，再在它的弹层里按文字点。
+                        ensureSelectedForAction(rv, item)
+                        rv.postDelayed({
+                            val activity = ctx as? Activity
+                                ?: (ctx as? ContextWrapper)?.baseContext as? Activity
+                            val decor = activity?.window?.decorView
+                            runCatching { findClickableByText(decor, "更多")?.performClick() }
+                            // 弹层内容可能晚一两帧才绑定，重试几次再放弃
+                            retryClickPopupItem(action.label, attempts = 5)
+                        }, 280L)
+                    } else {
+                        // 进多选只是为了「让宿主操作栏的按钮存在」，然后立刻点那个按钮。
+                        ensureSelectedForAction(rv, item)
+                        // 等宿主的选中/操作栏动画走完再点按钮，否则动画被中途截断，看起来就是「闪一下」
+                        rv.postDelayed({
+                            val activity = ctx as? Activity
+                                ?: (ctx as? ContextWrapper)?.baseContext as? Activity
+                            val button = findClickableByText(activity?.window?.decorView, action.label)
+                            runCatching { button?.performClick() }
+                        }, 280L)
+                    }
                 },
             )
         }
@@ -1362,72 +1391,6 @@ class FileManagerHooks(private val module: XposedInterface) {
         overlay.open(rawX, rawY, entries)
         Diag.write("filemgr_menu", "open x=$rawX y=$rawY items=${entries.size}")
     }
-
-    /**
-     * 复制选中项的文件路径到剪贴板。
-     *
-     * 不依赖宿主菜单：从 adapter 的 `getCheckedItems()` 拿 `FileInfo`，反射读 `getFilePath()`；
-     * 拿不到路径就退回复制这一项显示的文件名。
-     */
-    private fun copyPathToClipboard(rv: ViewGroup, item: View) {
-        val ctx = item.context
-        // 右键不再进多选，所以 checkedItems 通常是空的；这里按优先级取：
-        // 选中项路径 → 点击项所属 adapter item 的路径 → 文件名
-        val text = selectedPath(rv) ?: itemPath(rv, item) ?: fileNameOf(item)
-        Diag.write("filemgr_menu", "copy_path text=${text?.take(64)}")
-        if (text.isNullOrEmpty()) {
-            toast(ctx, "没有取到路径")
-            return
-        }
-        runCatching {
-            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-            cm?.setPrimaryClip(android.content.ClipData.newPlainText("path", text))
-        }
-        toast(ctx, "已复制：$text")
-    }
-
-    /** 按 adapter position 取这一项的 FileInfo 路径。 */
-    private fun itemPath(rv: ViewGroup, item: View): String? = runCatching {
-        val pos = positionOf(rv, item)
-        if (pos < 0) return@runCatching null
-        val adapter = adapterOf(rv) ?: return@runCatching null
-        val getItem = adapter.javaClass.getMethod("getItem", Int::class.javaPrimitiveType)
-        val obj = getItem.invoke(adapter, pos) ?: return@runCatching null
-        runCatching { obj.javaClass.getMethod("getFilePath").invoke(obj) as? String }.getOrNull()
-            ?: runCatching {
-                obj.javaClass.getMethod("getFileAbsolutePath").invoke(obj) as? String
-            }.getOrNull()
-            ?: runCatching {
-                // expandable adapter：item 是 group，真正的文件在 children 里
-                val child = obj.javaClass.getMethod("getItem", Int::class.javaPrimitiveType)
-                null
-            }.getOrNull()
-    }.getOrNull()
-
-    private fun toast(ctx: Context, msg: String) {
-        runCatching {
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    private fun selectedPath(rv: ViewGroup): String? = runCatching {
-        val adapter = selectionAdapter(rv) ?: return@runCatching null
-        val items = apiOf(adapter.javaClass).checkedItems?.invoke(adapter) as? List<*>?
-            ?: return@runCatching null
-        val first = items.firstOrNull() ?: return@runCatching null
-        runCatching { first.javaClass.getMethod("getFilePath").invoke(first) as? String }
-            .getOrNull()
-            ?: runCatching {
-                first.javaClass.getMethod("getFileAbsolutePath").invoke(first) as? String
-            }.getOrNull()
-    }.getOrNull()
-
-    private fun fileNameOf(item: View): String? = runCatching {
-        val nameId = item.context.resources.getIdentifier("file_name", "id", PKG)
-        (item.findViewById<View>(nameId) as? TextView)?.text?.toString()
-    }.getOrNull()
 
     /**
      * 在宿主「更多」弹层里按文字点目标项。

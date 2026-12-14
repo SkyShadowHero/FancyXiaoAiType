@@ -25,7 +25,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.nav.core.navBackStackOf
-import io.github.skyshadowhero.fancypad.ui.navigation.BottomBarStyle
 import io.github.skyshadowhero.fancypad.ui.navigation.AppShell
 import io.github.skyshadowhero.fancypad.ui.navigation.RouteHome
 import io.github.skyshadowhero.fancypad.ui.theme.AppTheme
@@ -36,7 +35,6 @@ import io.github.skyshadowhero.fancypad.ui.theme.ThemeMode
  */
 class AppUiState {
     var themeMode by mutableIntStateOf(0)
-    var bottomBarStyle by mutableIntStateOf(PrefKeys.BOTTOM_BAR_STYLE_DEFAULT)
 
     /** 「虚拟键盘」总开关（默认开启）。 */
     var virtualKbEnabled by mutableStateOf(PrefKeys.VIRTUAL_KB_ENABLED_DEFAULT)
@@ -107,6 +105,10 @@ class AppUiState {
     /** 接管系统光标总开关；关掉则 Hook 侧完全走系统原实现。 */
     var cursorEnabled by mutableStateOf(false)
 
+    // ---- 平板动画修复（平行窗口 / 分栏无级 / 一镜到底，作用域 com.android.systemui + system）----
+    /** 整域总开关，默认关；关掉后下面所有子功能都不生效。 */
+    var parallelEnabled by mutableStateOf(false)
+
     // ---- 平行窗口动画（原 os4平行窗口动画fix模块，作用域 com.android.systemui）----
     var embeddingEnabled by mutableStateOf(false)
     var embeddingFolmeDisable by mutableStateOf(false)
@@ -155,12 +157,8 @@ class AppUiState {
 
     // ---- 右键菜单（作用域 = 目标应用自身；菜单由应用自己 PopupWindow 弹出）----
     var appMenuEnabled by mutableStateOf(false)
-    var appMenuWebviewEnabled by mutableStateOf(false)
+    var appMenuIcons by mutableStateOf(PrefKeys.APPMENU_ICONS_DEFAULT)
     var appMenuApps by mutableStateOf("")
-    var appMenuCornerDp by mutableStateOf(PrefKeys.APPMENU_CORNER_DEFAULT)
-    var appMenuTextSp by mutableStateOf(PrefKeys.APPMENU_TEXT_DEFAULT)
-    var appMenuPaddingHDp by mutableStateOf(PrefKeys.APPMENU_PADDING_H_DEFAULT)
-    var appMenuPaddingVDp by mutableStateOf(PrefKeys.APPMENU_PADDING_V_DEFAULT)
 
     // ---- 文件管理器键鼠（作用域 com.android.fileexplorer，全部默认关闭）----
     var fileMgrEnabled by mutableStateOf(PrefKeys.FILEMGR_ENABLED_DEFAULT)
@@ -169,6 +167,7 @@ class AppUiState {
     var fileMgrRightClick by mutableStateOf(PrefKeys.FILEMGR_SUB_DEFAULT)
     var fileMgrModifierSelect by mutableStateOf(PrefKeys.FILEMGR_SUB_DEFAULT)
     var fileMgrHover by mutableStateOf(PrefKeys.FILEMGR_SUB_DEFAULT)
+    var fileMgrMenuIcons by mutableStateOf(PrefKeys.FILEMGR_MENU_ICONS_DEFAULT)
 
     // ---- 随手写（触控笔手写，作用域 com.xiaomi.type）----
     // 「随手写」= AOSP Android 14+ 的触控笔手写：笔直接在输入框上写字、笔迹转文字上屏，
@@ -416,10 +415,6 @@ private fun loadConfigInto(uiState: AppUiState) {
 
     uiState.themeMode = p.runCatching { getInt(PrefKeys.THEME_MODE, 0) }.getOrDefault(0)
         .coerceIn(0, ThemeMode.entries.size - 1)
-    uiState.bottomBarStyle = p.runCatching {
-        getInt(PrefKeys.BOTTOM_BAR_STYLE, PrefKeys.BOTTOM_BAR_STYLE_DEFAULT)
-    }.getOrDefault(PrefKeys.BOTTOM_BAR_STYLE_DEFAULT)
-        .coerceIn(0, BottomBarStyle.entries.lastIndex)
 
     // ---- 悬浮候选词窗口 ----
     uiState.candidateEnabled = p.runCatching { getBoolean(PrefKeys.CANDIDATE_ENABLED, false) }
@@ -525,6 +520,10 @@ private fun loadConfigInto(uiState: AppUiState) {
     uiState.cursorEnabled = p.runCatching { getBoolean(PrefKeys.CURSOR_ENABLED, false) }
         .getOrDefault(false)
 
+    // ---- 平板动画修复（总开关默认关闭）----
+    uiState.parallelEnabled = p.runCatching { getBoolean(PrefKeys.PARALLEL_ENABLED, false) }
+        .getOrDefault(false)
+
     // ---- 平行窗口动画（所有开关默认关闭）----
     uiState.embeddingEnabled = p.runCatching { getBoolean(PrefKeys.EMBEDDING_ENABLED, false) }
         .getOrDefault(false)
@@ -593,17 +592,23 @@ private fun loadConfigInto(uiState: AppUiState) {
     // ---- 右键菜单（默认关闭）----
     uiState.appMenuEnabled = p.runCatching { getBoolean(PrefKeys.APPMENU_ENABLED, false) }
         .getOrDefault(false)
+    uiState.appMenuIcons = p.runCatching {
+        getBoolean(PrefKeys.APPMENU_ICONS, PrefKeys.APPMENU_ICONS_DEFAULT)
+    }.getOrDefault(PrefKeys.APPMENU_ICONS_DEFAULT)
 
     // ---- 文件管理器键鼠（默认全关）----
     uiState.fileMgrEnabled = p.runCatching {
         getBoolean(PrefKeys.FILEMGR_ENABLED, PrefKeys.FILEMGR_ENABLED_DEFAULT)
     }.getOrDefault(PrefKeys.FILEMGR_ENABLED_DEFAULT)
+    val knownMenuKeys = PrefKeys.FILEMGR_MENU_ALL_KEYS
     uiState.fileMgrMenuItems = p.runCatching {
         getString(PrefKeys.FILEMGR_MENU_ITEMS, PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT)
     }.getOrNull().orEmpty().ifEmpty { PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT }
+        .split(",").filter { it.isNotBlank() && it in knownMenuKeys }.joinToString(",")
     uiState.fileMgrMenuOrder = p.runCatching {
         getString(PrefKeys.FILEMGR_MENU_ORDER, PrefKeys.FILEMGR_MENU_ORDER_DEFAULT)
     }.getOrNull().orEmpty().ifBlank { PrefKeys.FILEMGR_MENU_ORDER_DEFAULT }
+        .split(",").filter { it.isNotBlank() && it in knownMenuKeys }.joinToString(",")
     uiState.fileMgrRightClick = p.runCatching {
         getBoolean(PrefKeys.FILEMGR_RIGHT_CLICK, PrefKeys.FILEMGR_SUB_DEFAULT)
     }.getOrDefault(PrefKeys.FILEMGR_SUB_DEFAULT)
@@ -613,23 +618,11 @@ private fun loadConfigInto(uiState: AppUiState) {
     uiState.fileMgrHover = p.runCatching {
         getBoolean(PrefKeys.FILEMGR_HOVER, PrefKeys.FILEMGR_SUB_DEFAULT)
     }.getOrDefault(PrefKeys.FILEMGR_SUB_DEFAULT)
-    uiState.appMenuWebviewEnabled = p.runCatching {
-        getBoolean(PrefKeys.APPMENU_WEBVIEW_ENABLED, false)
-    }.getOrDefault(false)
+    uiState.fileMgrMenuIcons = p.runCatching {
+        getBoolean(PrefKeys.FILEMGR_MENU_ICONS, PrefKeys.FILEMGR_MENU_ICONS_DEFAULT)
+    }.getOrDefault(PrefKeys.FILEMGR_MENU_ICONS_DEFAULT)
     uiState.appMenuApps = p.runCatching { getString(PrefKeys.APPMENU_APPS, "") }
         .getOrNull().orEmpty()
-    uiState.appMenuCornerDp = p.runCatching {
-        getFloat(PrefKeys.APPMENU_CORNER_DP, PrefKeys.APPMENU_CORNER_DEFAULT)
-    }.getOrDefault(PrefKeys.APPMENU_CORNER_DEFAULT)
-    uiState.appMenuTextSp = p.runCatching {
-        getFloat(PrefKeys.APPMENU_TEXT_SP, PrefKeys.APPMENU_TEXT_DEFAULT)
-    }.getOrDefault(PrefKeys.APPMENU_TEXT_DEFAULT)
-    uiState.appMenuPaddingHDp = p.runCatching {
-        getFloat(PrefKeys.APPMENU_PADDING_H_DP, PrefKeys.APPMENU_PADDING_H_DEFAULT)
-    }.getOrDefault(PrefKeys.APPMENU_PADDING_H_DEFAULT)
-    uiState.appMenuPaddingVDp = p.runCatching {
-        getFloat(PrefKeys.APPMENU_PADDING_V_DP, PrefKeys.APPMENU_PADDING_V_DEFAULT)
-    }.getOrDefault(PrefKeys.APPMENU_PADDING_V_DEFAULT)
 
     // ---- 随手写（默认关闭：实验功能，不改变输入法默认行为）----
     uiState.stylusEnabled = p.runCatching { getBoolean(PrefKeys.STYLUS_ENABLED, false) }

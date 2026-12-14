@@ -152,19 +152,20 @@ fun FileManagerMenuPage(
                             onMove = { from, to -> moveVisible(from, to) },
                         )
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        TextButton(
-                            text = "恢复默认顺序",
-                            onClick = {
-                                saveOrder(CaptionButtons.parseKeys(PrefKeys.FILEMGR_MENU_ORDER_DEFAULT))
-                            },
-                        )
-                    }
+                }
+                // 放在卡片外面，和上面的顺序条分开，避免误触
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        text = "恢复默认顺序",
+                        onClick = {
+                            saveOrder(CaptionButtons.parseKeys(PrefKeys.FILEMGR_MENU_ORDER_DEFAULT))
+                        },
+                    )
                 }
             }
         }
