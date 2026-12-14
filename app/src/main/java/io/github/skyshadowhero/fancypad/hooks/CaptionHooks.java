@@ -761,6 +761,10 @@ public final class CaptionHooks {
             button.setBackgroundResource(pressSelectorId);
         }
         View.OnClickListener ownClick = v -> {
+            // 多窗口判定：赶在触发关闭之前查「这个包名还有没有别的 task」。
+            // 同一 app 的多个窗口共用一个进程，forceStopPackage 按包名杀进程会连坐；
+            // 只剩当前这一个 task 时才允许杀进程。
+            final boolean hasOtherWindow = pkg != null && hasOtherTask(ctx, pkg, taskId);
             // 1) 先触发小米自己的「关闭」：关闭动画、任务移除、最近任务刷新全都跟正常关闭一致
             //    （这也是不自己画动画的原因）。绝对不能先调 closeHandleMenu ——
             //    MiuiCaptionClickListener.onClick 开头会判 isHandleMenuActive()，菜单先关了它
@@ -792,8 +796,15 @@ public final class CaptionHooks {
             }
             // 2) 等关闭转场播完，再彻底收掉：摘任务（卡片消失）+ 杀进程（后台不留）。
             //    杀早了就是「动画闪一下」。拿不到任务信息的场合只做第 1 步。
+            //    多窗口（还有别的 task）时只摘当前卡片、不杀进程，避免连坐其他窗口。
             if (taskId >= 0 && pkg != null) {
-                v.postDelayed(() -> killApp(ctx, pkg, userId, taskId), FORCE_KILL_DELAY_MS);
+                v.postDelayed(() -> {
+                    if (hasOtherWindow) {
+                        removeTaskOnly(taskId);
+                    } else {
+                        killApp(ctx, pkg, userId, taskId);
+                    }
+                }, FORCE_KILL_DELAY_MS);
             }
         };
         button.setOnClickListener(ownClick);
@@ -1428,16 +1439,7 @@ public final class CaptionHooks {
     @SuppressLint("MissingPermission") // Hook 运行在已持有权限的 SystemUI 进程中。
     private static void killApp(Context ctx, String pkg, int userId, int taskId) {
         // 1) 摘任务 —— 卡片从最近任务里消失
-        try {
-            Object atm = Class.forName("android.app.ActivityTaskManager")
-                    .getMethod("getService").invoke(null);
-            Class.forName("android.app.IActivityTaskManager")
-                    .getMethod("removeTask", int.class)
-                    .invoke(atm, taskId);
-            L.INSTANCE.i("event=caption_remove_task task=" + taskId);
-        } catch (Throwable t) {
-            L.INSTANCE.w("event=caption_remove_task_failed task=" + taskId + " msg=" + t);
-        }
+        removeTaskOnly(taskId);
         // 2) 杀进程 —— Android 的强制停止
         try {
             Object am = Class.forName("android.app.ActivityManager")
@@ -1457,6 +1459,52 @@ public final class CaptionHooks {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    /**
+     * 只摘掉任务卡片（不进最近任务），不杀进程。
+     *
+     * <p>多窗口（同一 app 多个 task）下「彻底关闭」退化成这一步：窗口已经由框架关掉，
+     * 这里只把当前 task 从最近任务里清掉；进程里还有别的窗口在用，绝不能 forceStop。
+     */
+    private static void removeTaskOnly(int taskId) {
+        try {
+            Object atm = Class.forName("android.app.ActivityTaskManager")
+                    .getMethod("getService").invoke(null);
+            Class.forName("android.app.IActivityTaskManager")
+                    .getMethod("removeTask", int.class)
+                    .invoke(atm, taskId);
+            L.INSTANCE.i("event=caption_remove_task task=" + taskId);
+        } catch (Throwable t) {
+            L.INSTANCE.w("event=caption_remove_task_failed task=" + taskId + " msg=" + t);
+        }
+    }
+
+    /**
+     * 这个包名下是否还有别的 task（多窗口 / 多实例）。
+     *
+     * <p>「彻底关闭」的 forceStopPackage 按包名杀进程，而同一 app 的多个窗口共用进程，
+     * 还有别的窗口时就该退化为只摘当前 task。SystemUI 进程持有 REAL_GET_TASKS，
+     * {@code getRunningTasks} 能拿到完整列表；失败则保守返回 false（回到杀进程原行为）。
+     */
+    private static boolean hasOtherTask(Context ctx, String pkg, int currentTaskId) {
+        try {
+            ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) {
+                return false;
+            }
+            List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(Integer.MAX_VALUE);
+            if (tasks == null) {
+                return false;
+            }
+            for (ActivityManager.RunningTaskInfo t : tasks) {
+                if (t.taskId != currentTaskId && pkg.equals(packageOf(t))) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     /** {@code TaskInfo.userId} 是 @hide，反射读；拿不到就退回本进程所在用户。 */
