@@ -214,6 +214,7 @@ private fun LazyListScope.presetSection(
 
 @Composable
 fun CursorSizePage(
+    cursorEnabled: Boolean,
     padding: PaddingValues,
     scaffoldPadding: PaddingValues,
 ) {
@@ -235,10 +236,11 @@ fun CursorSizePage(
                     value = state.scale,
                     onValueChange = { state.scale = it },
                     title = "光标大小",
-                    summary = "拖动即时预览",
+                    summary = if (cursorEnabled) "拖动即时预览" else "总开关关闭，暂不可用",
                     valueText = "${(state.scale * 100).roundToInt()}%",
                     valueRange = PrefKeys.CURSOR_SCALE_MIN..PrefKeys.CURSOR_SCALE_MAX,
                     steps = 26,
+                    enabled = cursorEnabled,
                 )
             }
         }
@@ -249,6 +251,7 @@ fun CursorSizePage(
 
 @Composable
 fun CursorImportPage(
+    cursorEnabled: Boolean,
     padding: PaddingValues,
     scaffoldPadding: PaddingValues,
 ) {
@@ -346,12 +349,13 @@ fun CursorImportPage(
         contentPadding = pagePadding(scaffoldPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        importSection(state, onClear, onDeleteTheme, onRename, onPickType)
+        importSection(state, cursorEnabled, onClear, onDeleteTheme, onRename, onPickType)
     }
 }
 
 private fun LazyListScope.importSection(
     state: CursorUiState,
+    cursorEnabled: Boolean,
     onClear: () -> Unit,
     onDeleteTheme: (String) -> Unit,
     onRename: (String, String) -> Unit,
@@ -362,15 +366,18 @@ private fun LazyListScope.importSection(
         Card {
             Column {
                 Column(modifier = Modifier.padding(DsDimens.insideMargin)) {
-                    Text(
-                        "逐项选择：下面每种光标单独挑一张 PNG 或 SVG。已选过的显示「已选择 · 点此替换」；"
-                            + "只要有任意一项选好，「自定义（逐项）」预设就会出现在主题预设列表里。",
-                    )
+                    val importHint = if (cursorEnabled) {
+                        "逐项选择：下面每种光标单独挑一张 PNG 或 SVG。已选过的显示「已选择 · 点此替换」；" +
+                            "只要有任意一项选好，「自定义（逐项）」预设就会出现在主题预设列表里。"
+                    } else {
+                        "总开关关闭，导入暂不可用。"
+                    }
+                    Text(importHint)
                     Spacer(Modifier.height(12.dp))
                     Row {
                         Button(
                             onClick = onClear,
-                            enabled = state.bound && state.importedCount > 0,
+                            enabled = cursorEnabled && state.bound && state.importedCount > 0,
                         ) { Text("清空（${state.importedCount}）") }
                     }
                 }
@@ -381,6 +388,7 @@ private fun LazyListScope.importSection(
                         title = label,
                         summary = if (key in state.importedKeys) "已选择 · 点此替换" else "点此选择 PNG / SVG",
                         onClick = { onPickType(key) },
+                        enabled = cursorEnabled,
                     )
                 }
                 Column(modifier = Modifier.padding(DsDimens.insideMargin)) {
@@ -398,9 +406,13 @@ private fun LazyListScope.importSection(
                             },
                             label = "主题名称",
                             modifier = Modifier.fillMaxWidth(),
+                            enabled = cursorEnabled,
                         )
                         Spacer(Modifier.height(8.dp))
-                        Button(onClick = { onDeleteTheme(curTheme) }) { Text("删除主题「${cur.label}」") }
+                        Button(
+                            onClick = { onDeleteTheme(curTheme) },
+                            enabled = cursorEnabled,
+                        ) { Text("删除主题「${cur.label}」") }
                     }
                     if (state.message.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))

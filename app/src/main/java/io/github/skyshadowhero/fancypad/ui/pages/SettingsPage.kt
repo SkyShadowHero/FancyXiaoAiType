@@ -4,8 +4,9 @@ import io.github.skyshadowhero.fancypad.ui.*
 import io.github.skyshadowhero.fancypad.ui.components.*
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import io.github.skyshadowhero.fancypad.PrefKeys
 import io.github.skyshadowhero.fancypad.hooks.Target
@@ -18,13 +19,14 @@ import io.github.skyshadowhero.fancypad.ui.ds.*
  * 间隙与间距在布局期读取，改动实时生效；按键圆角是构建期参数，需重开键盘。
  * 滑块统一走 [DpSlider]，因此**点一下行就能弹出输入框输精确数值**。
  */
-fun LazyListScope.appearanceSection(
+@Composable
+fun appearanceSection(
     uiState: AppUiState,
     gapMaxLand: Float,
     gapMaxPort: Float,
 ) {
-    item { SmallTitle("分离键盘宽度") }
-    item {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SmallTitle("分离键盘宽度")
         Card {
             SwitchPreference(
                 checked = uiState.gapEnabled,
@@ -64,10 +66,8 @@ fun LazyListScope.appearanceSection(
                 }
             }
         }
-    }
 
-    item { SmallTitle("按键圆角") }
-    item {
+        SmallTitle("按键圆角")
         Card {
             SwitchPreference(
                 checked = uiState.cornerEnabled,
@@ -110,5 +110,4 @@ fun LazyListScope.appearanceSection(
             }
         }
     }
-
 }

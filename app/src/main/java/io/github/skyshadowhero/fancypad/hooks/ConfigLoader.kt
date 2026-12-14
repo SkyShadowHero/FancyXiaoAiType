@@ -33,7 +33,8 @@ object ConfigLoader {
             L.i("event=remote_pref_changed key=$key")
             // 配置变了立刻让快照失效（热路径上的缓存必须马上跟上，别等 TTL）
             invalidate()
-            if (key == PrefKeys.FLOAT_KB_UNLOCK || key == PrefKeys.FLOAT_KB_MAX_SCALE) {
+            if (key == PrefKeys.FLOAT_KB_UNLOCK || key == PrefKeys.FLOAT_KB_MAX_SCALE
+                    || key == PrefKeys.VIRTUAL_KB_ENABLED) {
                 FloatingSize.refresh(prefs)
             }
         }
@@ -106,6 +107,9 @@ object ConfigLoader {
             // 避免它的 ClassCastException 把整个快照打成默认值。
             val legacy = p.runCatching { getFloat(PrefKeys.GAP_LEGACY, Float.NaN) }.getOrDefault(Float.NaN)
             Cfg(
+                virtualKbEnabled = p.runCatching {
+                    getBoolean(PrefKeys.VIRTUAL_KB_ENABLED, PrefKeys.VIRTUAL_KB_ENABLED_DEFAULT)
+                }.getOrDefault(PrefKeys.VIRTUAL_KB_ENABLED_DEFAULT),
                 gapEnabled = p.runCatching { getBoolean(PrefKeys.GAP_ENABLED, false) }.getOrDefault(false),
                 gapLand = p.runCatching { getFloat(PrefKeys.GAP_LAND, 0f) }.getOrDefault(0f)
                     .takeIf { it > 0f } ?: PrefKeys.GAP_DEFAULT_LAND,
@@ -247,6 +251,8 @@ object ConfigLoader {
     }
 
     data class Cfg(
+        /** 「虚拟键盘」总开关。 */
+        val virtualKbEnabled: Boolean,
         val gapEnabled: Boolean,
         val gapLand: Float,
         val gapPort: Float,
@@ -315,6 +321,7 @@ object ConfigLoader {
 
         companion object {
             val DEFAULT = Cfg(
+                virtualKbEnabled = PrefKeys.VIRTUAL_KB_ENABLED_DEFAULT,
                 gapEnabled = false,
                 gapLand = PrefKeys.GAP_DEFAULT_LAND,
                 gapPort = PrefKeys.GAP_DEFAULT_PORT,

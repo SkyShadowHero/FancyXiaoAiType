@@ -38,6 +38,9 @@ class AppUiState {
     var themeMode by mutableIntStateOf(0)
     var bottomBarStyle by mutableIntStateOf(PrefKeys.BOTTOM_BAR_STYLE_DEFAULT)
 
+    /** 「虚拟键盘」总开关（默认开启）。 */
+    var virtualKbEnabled by mutableStateOf(PrefKeys.VIRTUAL_KB_ENABLED_DEFAULT)
+
     var gapEnabled by mutableStateOf(false)
     var gapLand by mutableStateOf(284f)
     var gapPort by mutableStateOf(113f)
@@ -376,6 +379,9 @@ private suspend fun refreshRuntimeState(uiState: AppUiState) {
 /** 一次性把远端配置读进 UI 状态。逐键 runCatching，单键异常不影响整体。 */
 private fun loadConfigInto(uiState: AppUiState) {
     val p = RemoteConfig.prefs() ?: return
+    uiState.virtualKbEnabled = p.runCatching {
+        getBoolean(PrefKeys.VIRTUAL_KB_ENABLED, PrefKeys.VIRTUAL_KB_ENABLED_DEFAULT)
+    }.getOrDefault(PrefKeys.VIRTUAL_KB_ENABLED_DEFAULT)
     uiState.gapEnabled = p.runCatching { getBoolean(PrefKeys.GAP_ENABLED, false) }.getOrDefault(false)
     uiState.gapLand = p.runCatching { getFloat(PrefKeys.GAP_LAND, 0f) }.getOrDefault(0f)
         .takeIf { it > 0f } ?: PrefKeys.GAP_DEFAULT_LAND

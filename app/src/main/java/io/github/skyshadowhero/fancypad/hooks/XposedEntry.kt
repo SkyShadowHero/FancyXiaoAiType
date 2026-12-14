@@ -827,25 +827,25 @@ class XposedEntry : XposedModule() {
         resId == nameToId[Target.NAME_CAND_WIN_PINYIN_FONT] ->
             if (cfg.candFontEnabled) cfg.candWinPinyinFontDp else null
 
-        idIn(resId, Target.GAP_LAND_NAMES) -> if (cfg.gapEnabled) cfg.gapLand else null
-        idIn(resId, Target.GAP_PORT_NAMES) -> if (cfg.gapEnabled) cfg.gapPort else null
-        idIn(resId, Target.CORNER_NAMES) -> if (cfg.cornerEnabled) cfg.cornerDp else null
-        resId == nameToId[Target.NAME_BUBBLE_CORNER] -> if (cfg.cornerEnabled) cfg.bubbleCornerDp else null
+        idIn(resId, Target.GAP_LAND_NAMES) -> if (cfg.virtualKbEnabled && cfg.gapEnabled) cfg.gapLand else null
+        idIn(resId, Target.GAP_PORT_NAMES) -> if (cfg.virtualKbEnabled && cfg.gapEnabled) cfg.gapPort else null
+        idIn(resId, Target.CORNER_NAMES) -> if (cfg.virtualKbEnabled && cfg.cornerEnabled) cfg.cornerDp else null
+        resId == nameToId[Target.NAME_BUBBLE_CORNER] -> if (cfg.virtualKbEnabled && cfg.cornerEnabled) cfg.bubbleCornerDp else null
 
-        idIn(resId, Target.MARGIN_HORIZONTAL_NAMES) -> if (cfg.marginEnabled) cfg.marginHorizontalDp else null
+        idIn(resId, Target.MARGIN_HORIZONTAL_NAMES) -> if (cfg.virtualKbEnabled && cfg.marginEnabled) cfg.marginHorizontalDp else null
 
-        resId == nameToId[Target.NAME_KEY_HEIGHT_LAND] -> if (cfg.spaceEnabled) cfg.spaceKeyHLand else null
-        resId == nameToId[Target.NAME_KEY_HEIGHT_PORT] -> if (cfg.spaceEnabled) cfg.spaceKeyHPort else null
-        resId == nameToId[Target.NAME_KEY_SPACING_LAND] -> if (cfg.spaceEnabled) cfg.spaceKeyHorizLand else null
-        resId == nameToId[Target.NAME_KEY_SPACING_PORT] -> if (cfg.spaceEnabled) cfg.spaceKeyHorizPort else null
-        resId == nameToId[Target.NAME_ROW_SPACING_LAND] -> if (cfg.spaceEnabled) cfg.spaceRowLand else null
-        resId == nameToId[Target.NAME_ROW_SPACING_PORT] -> if (cfg.spaceEnabled) cfg.spaceRowPort else null
+        resId == nameToId[Target.NAME_KEY_HEIGHT_LAND] -> if (cfg.virtualKbEnabled && cfg.spaceEnabled) cfg.spaceKeyHLand else null
+        resId == nameToId[Target.NAME_KEY_HEIGHT_PORT] -> if (cfg.virtualKbEnabled && cfg.spaceEnabled) cfg.spaceKeyHPort else null
+        resId == nameToId[Target.NAME_KEY_SPACING_LAND] -> if (cfg.virtualKbEnabled && cfg.spaceEnabled) cfg.spaceKeyHorizLand else null
+        resId == nameToId[Target.NAME_KEY_SPACING_PORT] -> if (cfg.virtualKbEnabled && cfg.spaceEnabled) cfg.spaceKeyHorizPort else null
+        resId == nameToId[Target.NAME_ROW_SPACING_LAND] -> if (cfg.virtualKbEnabled && cfg.spaceEnabled) cfg.spaceRowLand else null
+        resId == nameToId[Target.NAME_ROW_SPACING_PORT] -> if (cfg.virtualKbEnabled && cfg.spaceEnabled) cfg.spaceRowPort else null
 
         // ---- 悬浮候选词窗口 ----
         resId == nameToId[Target.NAME_CANDIDATE_CORNER] ->
-            if (cfg.candidateEnabled) cfg.candidateCornerDp else null
+            if (cfg.virtualKbEnabled && cfg.candidateEnabled) cfg.candidateCornerDp else null
         resId == nameToId[Target.NAME_CANDIDATE_SPACING] ->
-            if (cfg.candidateEnabled) cfg.candidateSpacingDp else null
+            if (cfg.virtualKbEnabled && cfg.candidateEnabled) cfg.candidateSpacingDp else null
 
         // ---- 悬浮键盘：圆角（工具栏 / 候选窗口各自独立）----
         idIn(resId, Target.FLOATBAR_TOOLBAR_CORNER_NAMES) ->

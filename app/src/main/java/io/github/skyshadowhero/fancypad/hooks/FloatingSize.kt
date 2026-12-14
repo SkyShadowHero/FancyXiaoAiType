@@ -73,7 +73,11 @@ object FloatingSize {
             cached = PrefKeys.FLOAT_KB_NATIVE_MAX_SCALE
             return
         }
+        // 「悬浮键盘大小」归属虚拟键盘页，随「虚拟键盘」总开关一起失效。
         val on = p.runCatching { getBoolean(PrefKeys.FLOAT_KB_UNLOCK, false) }.getOrDefault(false)
+                && p.runCatching {
+                    getBoolean(PrefKeys.VIRTUAL_KB_ENABLED, PrefKeys.VIRTUAL_KB_ENABLED_DEFAULT)
+                }.getOrDefault(PrefKeys.VIRTUAL_KB_ENABLED_DEFAULT)
         if (!on) {
             cached = PrefKeys.FLOAT_KB_NATIVE_MAX_SCALE
             return

@@ -8,6 +8,15 @@ object PrefKeys {
      */
     const val GROUP = "fancypad"
 
+    /**
+     * 「虚拟键盘」总开关（默认关闭）。
+     *
+     * 关闭后整个虚拟键盘页的调节（分离键盘宽度 / 按键圆角 / 间距 / 边距 / 候选词 /
+     * 悬浮键盘大小）全部失效、回到输入法默认。Hook 侧据此统一短路，无需逐项判断。
+     */
+    const val VIRTUAL_KB_ENABLED = "virtual_kb_enabled"
+    const val VIRTUAL_KB_ENABLED_DEFAULT = false
+
     const val GAP_ENABLED = "gap_enabled"
 
     /** 横屏中心间隙（dip） */

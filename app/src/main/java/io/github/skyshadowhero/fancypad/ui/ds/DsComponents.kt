@@ -293,6 +293,7 @@ fun TextField(
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    enabled: Boolean = true,
 ) {
     MiuixTextField(
         value = value,
@@ -301,6 +302,7 @@ fun TextField(
         modifier = modifier,
         singleLine = singleLine,
         keyboardOptions = keyboardOptions,
+        enabled = enabled,
     )
 }
 
@@ -312,6 +314,7 @@ fun TextField(
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    enabled: Boolean = true,
 ) {
     MiuixTextField(
         value = value,
@@ -320,6 +323,7 @@ fun TextField(
         modifier = modifier,
         singleLine = singleLine,
         keyboardOptions = keyboardOptions,
+        enabled = enabled,
     )
 }
 

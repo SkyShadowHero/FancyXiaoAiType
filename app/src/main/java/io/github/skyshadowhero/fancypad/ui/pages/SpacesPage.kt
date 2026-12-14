@@ -4,8 +4,10 @@ import io.github.skyshadowhero.fancypad.ui.*
 import io.github.skyshadowhero.fancypad.ui.components.*
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.dp
 import io.github.skyshadowhero.fancypad.PrefKeys
 import io.github.skyshadowhero.fancypad.ui.ds.*
 
@@ -20,9 +22,10 @@ import io.github.skyshadowhero.fancypad.ui.ds.*
  * 超过「该项上限的 6/10」时由 AppShell 统一弹出尺寸过大警告。
  * 滑块统一走 [DpSlider]，点一下行即可弹出输入框输精确数值。
  */
-fun LazyListScope.spacingSection(uiState: AppUiState) {
-    item { SmallTitle("间距调节") }
-    item {
+@Composable
+fun spacingSection(uiState: AppUiState) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SmallTitle("间距调节")
         Card {
             SwitchPreference(
                 checked = uiState.spaceEnabled,
@@ -117,10 +120,8 @@ fun LazyListScope.spacingSection(uiState: AppUiState) {
                 }
             }
         }
-    }
 
-    item { SmallTitle("边距调节") }
-    item {
+        SmallTitle("边距调节")
         Card {
             SwitchPreference(
                 checked = uiState.marginEnabled,

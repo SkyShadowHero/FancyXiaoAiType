@@ -615,6 +615,7 @@ private fun NavPages(
             entry<RouteCursorSize>(contentKey = { "cursor" }, swipeDismiss = NavSwipeDirection.LeftToRight) {
                 PageSurface(route = RouteCursorSize, scaffoldPadding = pagePadding) {
                     CursorSizePage(
+                        cursorEnabled = uiState.cursorEnabled,
                         padding = padding,
                         scaffoldPadding = LocalPageScaffoldPadding.current,
                     )
@@ -623,6 +624,7 @@ private fun NavPages(
             entry<RouteCursorImport>(contentKey = { "cursor" }, swipeDismiss = NavSwipeDirection.LeftToRight) {
                 PageSurface(route = RouteCursorImport, scaffoldPadding = pagePadding) {
                     CursorImportPage(
+                        cursorEnabled = uiState.cursorEnabled,
                         padding = padding,
                         scaffoldPadding = LocalPageScaffoldPadding.current,
                     )

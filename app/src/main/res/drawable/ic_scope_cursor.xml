@@ -11,6 +11,13 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- 整体再缩到 85%（一级菜单里这个箭头比其他入口显大）：外层 group 绕原点缩放 0.85
+         后中心从 (12,12) 移到 (10.2,10.2)，平移 1.8 回中；线宽随外层一起缩到 1.53dp。 -->
+    <group
+        android:scaleX="0.85"
+        android:scaleY="0.85"
+        android:translateX="1.8"
+        android:translateY="1.8">
     <group
         android:scaleX="1.158749"
         android:scaleY="1.158749"
@@ -22,5 +29,6 @@
         android:strokeWidth="1.553"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
+    </group>
     </group>
 </vector>

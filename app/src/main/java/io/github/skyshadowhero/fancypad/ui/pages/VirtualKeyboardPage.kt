@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -44,10 +43,35 @@ fun VirtualKeyboardPage(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        appearanceSection(uiState, gapMaxLand, gapMaxPort)
-        spacingSection(uiState)
-        candidateSection(uiState)
-        floatingSizeSection(uiState)
+        item { SmallTitle("虚拟键盘") }
+        item {
+            Card {
+                SwitchPreference(
+                    checked = uiState.virtualKbEnabled,
+                    onCheckedChange = { checked ->
+                        uiState.virtualKbEnabled = checked
+                        uiState.save { editor ->
+                            editor.putBoolean(PrefKeys.VIRTUAL_KB_ENABLED, checked)
+                        }
+                    },
+                    title = "启用虚拟键盘调节",
+                    summary = "关闭则全部保持默认",
+                )
+            }
+        }
+
+        // 与悬浮键盘一致：关掉总开关时下面四段用 VerticalReveal 上下平移收起/展开，
+        // 而不是直接不渲染（后者没有动画）。
+        item {
+            VerticalReveal(visible = uiState.virtualKbEnabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    appearanceSection(uiState, gapMaxLand, gapMaxPort)
+                    spacingSection(uiState)
+                    candidateSection(uiState)
+                    floatingSizeSection(uiState)
+                }
+            }
+        }
     }
 }
 
@@ -57,9 +81,10 @@ fun VirtualKeyboardPage(
  * 输入法自己把悬浮键盘的尺寸钉死在「自然宽度的 0.65 ~ 1.1 倍」，
  * 平板上放到最大也还是很小。这一段把上限交回给用户。
  */
-private fun LazyListScope.floatingSizeSection(uiState: AppUiState) {
-    item { SmallTitle("悬浮键盘大小") }
-    item {
+@Composable
+private fun floatingSizeSection(uiState: AppUiState) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SmallTitle("悬浮键盘大小")
         Card {
             SwitchPreference(
                 checked = uiState.floatKbUnlock,
@@ -95,9 +120,10 @@ private fun LazyListScope.floatingSizeSection(uiState: AppUiState) {
 }
 
 /** 「虚拟键盘」页的第三段：候选词窗口。 */
-private fun LazyListScope.candidateSection(uiState: AppUiState) {
-    item { SmallTitle("候选词") }
-    item {
+@Composable
+private fun candidateSection(uiState: AppUiState) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SmallTitle("候选词")
         Card {
             SwitchPreference(
                 checked = uiState.candidateEnabled,

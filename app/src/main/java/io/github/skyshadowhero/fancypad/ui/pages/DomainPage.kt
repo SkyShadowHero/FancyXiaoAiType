@@ -150,8 +150,16 @@ private fun DomainPage(
             scaffoldPadding = scaffoldPadding,
         )
 
-        RouteCursorSize -> CursorSizePage(padding = padding, scaffoldPadding = scaffoldPadding)
-        RouteCursorImport -> CursorImportPage(padding = padding, scaffoldPadding = scaffoldPadding)
+        RouteCursorSize -> CursorSizePage(
+            cursorEnabled = uiState.cursorEnabled,
+            padding = padding,
+            scaffoldPadding = scaffoldPadding,
+        )
+        RouteCursorImport -> CursorImportPage(
+            cursorEnabled = uiState.cursorEnabled,
+            padding = padding,
+            scaffoldPadding = scaffoldPadding,
+        )
         RouteCursorColors -> CursorColorsPage(padding = padding, scaffoldPadding = scaffoldPadding)
 
         RouteParallel -> ParallelPage(
