@@ -80,6 +80,8 @@ public final class HookPrefs {
     private static volatile boolean fileManagerEnabled = PrefKeys.FILEMGR_ENABLED_DEFAULT;
     /** 右键菜单显示的操作（逗号分隔）。 */
     private static volatile String fileManagerMenuItems = PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT;
+    /** 右键菜单的完整顺序（逗号分隔，含未启用的项）。 */
+    private static volatile String fileManagerMenuOrder = PrefKeys.FILEMGR_MENU_ORDER_DEFAULT;
     /** 子开关：右键操作菜单。 */
     private static volatile boolean fileManagerRightClick = PrefKeys.FILEMGR_SUB_DEFAULT;
     /** 子开关：Shift / Ctrl + 左键多选。 */
@@ -293,6 +295,14 @@ public final class HookPrefs {
             fileManagerMenuItems = (stored == null || stored.isEmpty())
                     ? PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT
                     : stored;
+        } catch (Throwable ignored) {
+        }
+        try {
+            String storedOrder = p.getString(
+                    PrefKeys.FILEMGR_MENU_ORDER, PrefKeys.FILEMGR_MENU_ORDER_DEFAULT);
+            fileManagerMenuOrder = (storedOrder == null || storedOrder.isEmpty())
+                    ? PrefKeys.FILEMGR_MENU_ORDER_DEFAULT
+                    : storedOrder;
         } catch (Throwable ignored) {
         }
         try {
@@ -619,6 +629,11 @@ public final class HookPrefs {
     /** 右键菜单显示的操作（逗号分隔）。 */
     public static String fileManagerMenuItems() {
         return fileManagerMenuItems;
+    }
+
+    /** 右键菜单的完整顺序（逗号分隔，含未启用的项）。 */
+    public static String fileManagerMenuOrder() {
+        return fileManagerMenuOrder;
     }
 
     /** 子开关：右键操作菜单。 */

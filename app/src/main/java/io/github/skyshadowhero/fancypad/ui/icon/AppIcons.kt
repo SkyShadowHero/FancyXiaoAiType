@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.icon.symbol.Desktop
+import top.yukonga.miuix.kmp.icon.symbol.DrawerListHandle
 import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.IcSplitScreenHorizontal
@@ -63,4 +64,7 @@ internal object AppIcons {
 
     /** 小爱输入法 · 随手写。 */
     val Stylus: ImageVector = MiuixIcons.Symbol.Stylus.toImageVector()
+
+    /** 拖动手柄（排序条里长按拖动换位）。 */
+    val DrawerListHandle: ImageVector = MiuixIcons.Symbol.DrawerListHandle.toImageVector()
 }

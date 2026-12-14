@@ -96,10 +96,8 @@ class FileManagerHooks(private val module: XposedInterface) {
 
         /**
          * 右键菜单的动作表：`key` 对应设置页的开关，`label` 同时是宿主底部操作栏按钮的文字。
-         * `open` 由模块自己实现（多选模式下点击只会切换勾选，打不开文件）。
          */
         val MENU_ACTIONS = listOf(
-            MenuAction("open", "打开"),
             MenuAction("copy", "复制"),
             MenuAction("send", "发送"),
             MenuAction("move", "移动"),
@@ -1277,27 +1275,33 @@ class FileManagerHooks(private val module: XposedInterface) {
         val ctx = rv.context
         val enabled = HookPrefs.fileManagerMenuItems()
             .split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        // 完整顺序（含未启用项）；显示时只取出现在 enabled 里的 key，按此顺序排列。
+        val order = HookPrefs.fileManagerMenuOrder()
+            .split(",").map { it.trim() }.filter { it.isNotEmpty() }
 
-        // 已经在多选里时，不显示「打开」：那一项会退出多选并打开文件，
-        // 与「对选中项操作」的语义冲突。
         val adapterForMenu = selectionAdapter(rv)
         val inSelection = adapterForMenu != null && isInSelectionMode(adapterForMenu)
 
         // 与宿主 `onPrepareActionMode` 同一套规则：
-        // 发送 = 选中项里有文件夹就灰；打开 = 多选时灰（不是隐藏）；重命名/详情 = 只有一项时才可点。
+        // 发送 = 选中项里有文件夹就灰；重命名/详情 = 只有一项时才可点。
         val menuTargets = hostActionTargets(rv, item).orEmpty()
         val menuCount = if (inSelection && menuTargets.isNotEmpty()) menuTargets.size else 1
         val hasDirectory = menuTargets.any { it.isDirectoryOf() }
         fun enabledFor(key: String): Boolean = when (key) {
-            "open" -> !inSelection
             "send" -> !hasDirectory
             "rename", "detail" -> menuCount == 1
             else -> true
         }
 
         val actions = ArrayList<GlassMenuOverlay.Entry>()
-        for (action in MENU_ACTIONS) {
-            if (action.key !in enabled) continue
+        val actionByKey = MENU_ACTIONS.associateBy { it.key }
+        // 按用户排序遍历（顺序字段），只取启用的 key；
+        // 顺序字段里没覆盖到的启用 key（老版本偏好）按 MENU_ACTIONS 默认顺序补在后面。
+        val orderedKeys = order.filter { it in enabled }
+        val seen = orderedKeys.toHashSet()
+        val rest = MENU_ACTIONS.map { it.key }.filter { it in enabled && it !in seen }
+        for (key in orderedKeys + rest) {
+            val action = actionByKey[key] ?: continue
             actions += GlassMenuOverlay.Entry(
                 label = action.label,
                 enabled = enabledFor(action.key),
@@ -1305,9 +1309,6 @@ class FileManagerHooks(private val module: XposedInterface) {
                 dismissMenu()
                 if (action.key == "path") {
                     runCatching { copyPathToClipboard(rv, item) }
-                } else if (action.key == "open") {
-                    runCatching { stopSelection(rv) }
-                    runCatching { item.performClick() }
                 } else if (action.key != "more" && runHostActionDirect(rv, item, action.key)) {
                     // 直接调宿主内部实现：不进多选、不点操作栏/「更多」，界面上什么都不闪。
                     // 走通了就在这里结束；调不到才退回下面那两条老路。

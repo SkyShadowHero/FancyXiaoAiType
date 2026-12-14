@@ -618,12 +618,24 @@ object PrefKeys {
      * 右键菜单显示哪些操作（逗号分隔的 key）。
      *
      * key 与宿主菜单 id 的对应关系在 [io.github.skyshadowhero.fancypad.hooks.FileManagerHooks.MENU_ACTIONS]：
-     * `open` = 模块自己实现的「打开」，其余按 `R.id.<名字>` 去宿主菜单里找，找不到就不显示。
+     * 各 key 按 `R.id.<名字>` 去宿主菜单里找，找不到就不显示。
      */
     const val FILEMGR_MENU_ITEMS = "filemgr_menu_items"
 
     const val FILEMGR_MENU_ITEMS_DEFAULT =
-        "open,send,move,delete,more"
+        "send,move,delete,more"
+
+    /**
+     * 右键菜单的完整顺序（逗号分隔的 key，含未启用的项）。
+     *
+     * 只有出现在 [FILEMGR_MENU_ITEMS] 里的 key 才会真正显示；显示顺序由本字段决定。
+     * 与 [io.github.skyshadowhero.fancypad.hooks.FileManagerHooks.MENU_ACTIONS] 里的
+     * key 一一对应，老版本偏好里缺的 key 会按 MENU_ACTIONS 的自然顺序补到末尾。
+     */
+    const val FILEMGR_MENU_ORDER = "filemgr_menu_order"
+
+    const val FILEMGR_MENU_ORDER_DEFAULT =
+        "copy,send,move,delete,rename,detail,more"
 
     /** 全部默认关闭：这一域会改变宿主交互，必须用户逐项打开。 */
     const val FILEMGR_ENABLED_DEFAULT = false

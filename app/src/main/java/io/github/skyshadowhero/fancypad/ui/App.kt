@@ -162,6 +162,7 @@ class AppUiState {
     // ---- 文件管理器键鼠（作用域 com.android.fileexplorer，全部默认关闭）----
     var fileMgrEnabled by mutableStateOf(PrefKeys.FILEMGR_ENABLED_DEFAULT)
     var fileMgrMenuItems by mutableStateOf(PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT)
+    var fileMgrMenuOrder by mutableStateOf(PrefKeys.FILEMGR_MENU_ORDER_DEFAULT)
     var fileMgrRightClick by mutableStateOf(PrefKeys.FILEMGR_SUB_DEFAULT)
     var fileMgrModifierSelect by mutableStateOf(PrefKeys.FILEMGR_SUB_DEFAULT)
     var fileMgrHover by mutableStateOf(PrefKeys.FILEMGR_SUB_DEFAULT)
@@ -594,6 +595,9 @@ private fun loadConfigInto(uiState: AppUiState) {
     uiState.fileMgrMenuItems = p.runCatching {
         getString(PrefKeys.FILEMGR_MENU_ITEMS, PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT)
     }.getOrNull().orEmpty().ifEmpty { PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT }
+    uiState.fileMgrMenuOrder = p.runCatching {
+        getString(PrefKeys.FILEMGR_MENU_ORDER, PrefKeys.FILEMGR_MENU_ORDER_DEFAULT)
+    }.getOrNull().orEmpty().ifBlank { PrefKeys.FILEMGR_MENU_ORDER_DEFAULT }
     uiState.fileMgrRightClick = p.runCatching {
         getBoolean(PrefKeys.FILEMGR_RIGHT_CLICK, PrefKeys.FILEMGR_SUB_DEFAULT)
     }.getOrDefault(PrefKeys.FILEMGR_SUB_DEFAULT)

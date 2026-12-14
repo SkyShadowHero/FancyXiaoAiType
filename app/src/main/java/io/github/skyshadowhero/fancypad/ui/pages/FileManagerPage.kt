@@ -127,7 +127,7 @@ fun FileManagerPage(
                     }.getOrDefault(0)
                     ArrowPreference(
                         title = "右键菜单内容",
-                        summary = "已启用 $count 项（打开/复制/剪切/重命名/删除…）",
+                        summary = "已启用 $count 项（复制/移动/重命名/删除…）",
                         enabled = uiState.fileMgrRightClick,
                         onClick = onOpenMenuConfig,
                     )
