@@ -163,6 +163,17 @@ class AppUiState {
     // ---- 系统桌面：解锁平板负一屏（作用域 com.miui.home）----
     // 桌面没有 Java 层：开关状态靠 HomeUnlockConfig 落成文件，native 库在桌面进程读。
     var homeUnlockEnabled by mutableStateOf(PrefKeys.HOME_UNLOCK_ENABLED_DEFAULT)
+    // 桌面设置里的「智能助理设置」入口解锁
+    var homeEntryEnabled by mutableStateOf(PrefKeys.HOME_ENTRY_ENABLED_DEFAULT)
+    // 平板端负一屏优化总开关（同时驱动桌面设置解锁与智能助理小部件网格修复）
+    var homeOptimizeEnabled by mutableStateOf(PrefKeys.HOME_OPTIMIZE_ENABLED_DEFAULT)
+    // 负一屏小部件堆叠（智能助理进程里的拖拽堆叠判定）
+    var homeStackEnabled by mutableStateOf(PrefKeys.HOME_STACK_ENABLED_DEFAULT)
+    // 手机版智能助理在平板上的浮动弹层宽度适配
+    var homeAssistantLayoutFit by mutableStateOf(PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT)
+
+    // ---- 负一屏小部件缩放（放在系统桌面域；100% = 优化默认大小）----
+    var widgetZoomPercent by mutableStateOf(PrefKeys.HOME_WIDGET_ZOOM_DEFAULT)
 
     // ---- 文件管理器键鼠（作用域 com.android.fileexplorer，全部默认关闭）----
     var fileMgrEnabled by mutableStateOf(PrefKeys.FILEMGR_ENABLED_DEFAULT)
@@ -604,6 +615,25 @@ private fun loadConfigInto(uiState: AppUiState) {
     uiState.homeUnlockEnabled = p.runCatching {
         getBoolean(PrefKeys.HOME_UNLOCK_ENABLED, PrefKeys.HOME_UNLOCK_ENABLED_DEFAULT)
     }.getOrDefault(PrefKeys.HOME_UNLOCK_ENABLED_DEFAULT)
+    uiState.homeEntryEnabled = p.runCatching {
+        getBoolean(PrefKeys.HOME_ENTRY_ENABLED, PrefKeys.HOME_ENTRY_ENABLED_DEFAULT)
+    }.getOrDefault(PrefKeys.HOME_ENTRY_ENABLED_DEFAULT)
+    uiState.homeOptimizeEnabled = p.runCatching {
+        getBoolean(PrefKeys.HOME_OPTIMIZE_ENABLED, PrefKeys.HOME_OPTIMIZE_ENABLED_DEFAULT)
+    }.getOrDefault(PrefKeys.HOME_OPTIMIZE_ENABLED_DEFAULT)
+    uiState.homeStackEnabled = p.runCatching {
+        getBoolean(PrefKeys.HOME_STACK_ENABLED, PrefKeys.HOME_STACK_ENABLED_DEFAULT)
+    }.getOrDefault(PrefKeys.HOME_STACK_ENABLED_DEFAULT)
+    uiState.homeAssistantLayoutFit = p.runCatching {
+        getBoolean(
+            PrefKeys.HOME_ASSISTANT_LAYOUT_FIT,
+            PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT,
+        )
+    }.getOrDefault(PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT)
+    uiState.widgetZoomPercent = p.runCatching {
+        getFloat(PrefKeys.HOME_WIDGET_ZOOM_PERCENT, PrefKeys.HOME_WIDGET_ZOOM_DEFAULT)
+    }.getOrDefault(PrefKeys.HOME_WIDGET_ZOOM_DEFAULT)
+        .coerceIn(PrefKeys.HOME_WIDGET_ZOOM_MIN, PrefKeys.HOME_WIDGET_ZOOM_MAX)
 
     // ---- 文件管理器键鼠（默认全关）----
     uiState.fileMgrEnabled = p.runCatching {

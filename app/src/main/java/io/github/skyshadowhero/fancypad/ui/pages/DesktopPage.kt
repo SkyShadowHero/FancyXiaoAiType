@@ -2,9 +2,19 @@ package io.github.skyshadowhero.fancypad.ui.pages
 
 import io.github.skyshadowhero.fancypad.HomeUnlockConfig
 import io.github.skyshadowhero.fancypad.PrefKeys
+import io.github.skyshadowhero.fancypad.RemoteConfig
 import io.github.skyshadowhero.fancypad.ui.*
+import io.github.skyshadowhero.fancypad.ui.components.*
 import io.github.skyshadowhero.fancypad.ui.ds.*
 
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,18 +23,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
- * 「系统桌面」页：解锁平板负一屏。
+ * 「负一屏解锁」页：解锁平板负一屏。
  *
  * 负一屏的拦截逻辑在桌面的 Dart AOT 里（`AssistantSwipeController.canInterceptTouch`
  * 对平板直接返回 false），所以这里没有能实时生效的 Java hook：
  * 开关只写两处 —— RemotePreferences（模块自己的记忆）+ 桌面进程能读到的文件，
  * 真正的补丁由 native 库在现场进程启动时打上，**重启桌面后才生效**。
+ *
+ * 另有「平板端负一屏优化」：让智能助理按屏幕重算 4 列小部件网格并恢复 2x2 等
+ * 原始卡片占位；小部件缩放滑杆也放在本页。
  */
 @Composable
 fun DesktopPage(
@@ -33,11 +50,25 @@ fun DesktopPage(
     scaffoldPadding: PaddingValues,
 ) {
     val context = LocalContext.current
+    var requestingScope by remember { mutableStateOf(false) }
+    var scopeSummary by remember { mutableStateOf("将系统桌面与智能助理加入 LSPosed 作用域") }
 
     // 进页面时按已保存的设置补写一次：文件可能因为清理/换版本丢了，
     // 只要开关还是「开」，桌面重启后就该继续生效。
-    LaunchedEffect(uiState.loaded, uiState.homeUnlockEnabled) {
-        if (uiState.loaded) HomeUnlockConfig.write(context, uiState.homeUnlockEnabled)
+    LaunchedEffect(
+        uiState.loaded,
+        uiState.homeUnlockEnabled,
+        uiState.homeEntryEnabled,
+        uiState.homeOptimizeEnabled,
+    ) {
+        if (uiState.loaded) {
+            HomeUnlockConfig.write(
+                context,
+                uiState.homeUnlockEnabled,
+                uiState.homeOptimizeEnabled,
+                uiState.homeEntryEnabled,
+            )
+        }
     }
 
     LazyColumn(
@@ -60,10 +91,119 @@ fun DesktopPage(
                         uiState.save { editor ->
                             editor.putBoolean(PrefKeys.HOME_UNLOCK_ENABLED, checked)
                         }
-                        HomeUnlockConfig.write(context, checked)
+                        HomeUnlockConfig.write(
+                            context,
+                            checked,
+                            uiState.homeOptimizeEnabled,
+                            uiState.homeEntryEnabled,
+                        )
                     },
                     title = "解锁平板负一屏",
                     summary = "允许桌面从左向右滑出智能助理（改动在桌面进程内存里）",
+                )
+                SwitchPreference(
+                    checked = uiState.homeEntryEnabled,
+                    onCheckedChange = { checked ->
+                        uiState.homeEntryEnabled = checked
+                        uiState.save { editor ->
+                            editor.putBoolean(PrefKeys.HOME_ENTRY_ENABLED, checked)
+                        }
+                        HomeUnlockConfig.write(
+                            context,
+                            uiState.homeUnlockEnabled,
+                            uiState.homeOptimizeEnabled,
+                            checked,
+                        )
+                    },
+                    title = "解锁负一屏入口",
+                    summary = "放开桌面设置里的「智能助理设置」入口，否则无法配置负一屏",
+                )
+                SwitchPreference(
+                    checked = uiState.homeOptimizeEnabled,
+                    onCheckedChange = { checked ->
+                        uiState.homeOptimizeEnabled = checked
+                        uiState.save { editor ->
+                            editor.putBoolean(PrefKeys.HOME_OPTIMIZE_ENABLED, checked)
+                        }
+                        HomeUnlockConfig.write(
+                            context,
+                            uiState.homeUnlockEnabled,
+                            checked,
+                            uiState.homeEntryEnabled,
+                        )
+                    },
+                    title = "平板端负一屏优化",
+                    summary = "修复 2x2 小部件缩成 1 格的网格问题，并启用小部件缩放",
+                )
+                SwitchPreference(
+                    checked = uiState.homeStackEnabled,
+                    onCheckedChange = { checked ->
+                        uiState.homeStackEnabled = checked
+                        uiState.save { editor ->
+                            editor.putBoolean(PrefKeys.HOME_STACK_ENABLED, checked)
+                        }
+                    },
+                    title = "解锁小部件堆叠",
+                    summary = "允许在负一屏把同类小部件拖到一起堆叠（重启智能助理后生效）",
+                )
+                SwitchPreference(
+                    checked = uiState.homeAssistantLayoutFit,
+                    onCheckedChange = { checked ->
+                        uiState.homeAssistantLayoutFit = checked
+                        uiState.save { editor ->
+                            editor.putBoolean(PrefKeys.HOME_ASSISTANT_LAYOUT_FIT, checked)
+                        }
+                    },
+                    title = "适配手机版智能助理布局",
+                    summary = "放宽负一屏底部弹层的手机宽度，修复平板上的错位（重启智能助理生效）",
+                )
+                AnimatedVisibility(
+                    visible = uiState.homeOptimizeEnabled,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    Column {
+                        DpSlider(
+                            title = "小部件缩放",
+                            summary = "仅影响负一屏；默认 100%，可调小或放大（50%–200%）",
+                            value = uiState.widgetZoomPercent,
+                            range = PrefKeys.HOME_WIDGET_ZOOM_MIN..PrefKeys.HOME_WIDGET_ZOOM_MAX,
+                            keyPoint = PrefKeys.HOME_WIDGET_ZOOM_DEFAULT,
+                            unit = "%",
+                            stepDp = 5f,
+                            enabled = uiState.loaded,
+                            onValueChange = { v -> uiState.widgetZoomPercent = v },
+                            onCommit = {
+                                uiState.save { e ->
+                                    e.putFloat(
+                                        PrefKeys.HOME_WIDGET_ZOOM_PERCENT,
+                                        uiState.widgetZoomPercent,
+                                    )
+                                }
+                            },
+                            commitGuard = { uiState.loaded },
+                        )
+                    }
+                }
+                ArrowPreference(
+                    title = "申请负一屏作用域",
+                    summary = scopeSummary,
+                    enabled = !requestingScope,
+                    onClick = {
+                        requestingScope = true
+                        val pkgs = listOf("com.miui.home", "com.miui.personalassistant")
+                        RemoteConfig.requestScope(pkgs) { ok, message ->
+                            Handler(Looper.getMainLooper()).post {
+                                requestingScope = false
+                                scopeSummary = if (ok) {
+                                    "已加入：${pkgs.joinToString("、")}"
+                                } else {
+                                    "申请失败：$message"
+                                }
+                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
                 )
             }
         }
@@ -76,22 +216,19 @@ fun DesktopPage(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("生效方式", style = DsTheme.textStyles.body1)
+                    Text("重要提醒", style = DsTheme.textStyles.body1)
                     Text(
-                        "开关只负责写配置；负一屏的拦截判断在桌面的 Flutter 代码里，" +
-                            "补丁打在 libapp.so 的机器码上，所以要重启桌面才会生效。",
+                        "桌面 Hook 依赖系统桌面版本，更新后可能未适配（滑不出负一屏或找不到入口），需等模块更新。",
                         style = DsTheme.textStyles.body2,
                         color = DsTheme.colorScheme.onBackgroundVariant,
                     )
                     Text(
-                        "重启桌面：用页面右上角的「强制关闭」，勾选「系统桌面」并确认，" +
-                            "然后回到主屏就会重新拉起。",
+                        "请安装手机版智能助理以获得完整效果；修改后需重启对应应用（用右上角「强制关闭」）。",
                         style = DsTheme.textStyles.body2,
                         color = DsTheme.colorScheme.onBackgroundVariant,
                     )
                     Text(
-                        "桌面更新后补丁偏移可能变化：若滑不出负一屏，先确认开关已打开并重启过桌面；" +
-                            "仍无效说明当前桌面版本还没适配。",
+                        "若开关已开仍无效，先确认 LSPosed 作用域已勾选系统桌面和智能助理。",
                         style = DsTheme.textStyles.body2,
                         color = DsTheme.colorScheme.onBackgroundVariant,
                     )

@@ -57,7 +57,7 @@ data object RouteCursorColors : NavKey
 
 data object RouteParallel : NavKey
 
-/** 系统桌面 · 解锁平板负一屏（单页域，作用域 com.miui.home）。 */
+/** 负一屏解锁 · 解锁平板负一屏（单页域，作用域 com.miui.home）。 */
 data object RouteDesktopUnlock : NavKey
 
 /** 小窗控制器 · 功能：总开关 + 各功能开关。 */
@@ -182,18 +182,19 @@ enum class AppScope(
     ),
 
     /**
-     * 系统桌面（`com.miui.home`）。
+     * 负一屏解锁（`com.miui.home` + `com.miui.personalassistant`）。
      *
-     * 桌面是 Flutter AOT：没有 Java 层，所以这一域只有一个开关，实际改动由
+     * 桌面是 Flutter AOT：没有 Java 层，桌面侧实际改动由
      * `META-INF/xposed/native_init.list` 注入的 native 库完成。
      */
     Desktop(
-        label = "系统桌面",
+        label = "负一屏解锁",
         pkg = "com.miui.home",
         pages = listOf(RouteDesktopUnlock),
         requiredScope = listOf("com.miui.home"),
-        icon = AppIcons.Home,
+        icon = AppIcons.Phone,
     ),
+
     ;
 
     /** 缺哪些作用域包（空 = 齐了）。[present] 来自 LSPosed 的当前作用域。 */
@@ -225,7 +226,7 @@ fun NavKey.title(): String = when (this) {
     RouteCursorImport -> "导入"
     RouteCursorColors -> "颜色设置"
     RouteParallel -> "平板动画修复"
-    RouteDesktopUnlock -> "系统桌面"
+    RouteDesktopUnlock -> "负一屏解锁"
     RouteCaptionFeatures -> "功能"
     RouteCaptionButtons -> "按钮"
     RouteCaptionNewWindowApps -> "新窗口应用"

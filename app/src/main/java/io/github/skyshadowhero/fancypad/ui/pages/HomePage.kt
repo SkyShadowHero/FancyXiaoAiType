@@ -659,6 +659,7 @@ internal fun AppScope.enabledIn(s: AppUiState): Boolean = when (this) {
     AppScope.FileManager -> s.fileMgrEnabled
 
     AppScope.Desktop -> s.homeUnlockEnabled
+
 }
 
 /** 还跑着旧代码的进程数。 */

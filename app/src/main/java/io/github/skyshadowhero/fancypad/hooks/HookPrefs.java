@@ -77,6 +77,15 @@ public final class HookPrefs {
     private static volatile String appMenuApps = "";
     /** 文件管理器（com.android.fileexplorer）键鼠适配总开关。 */
     private static volatile boolean fileManagerEnabled = PrefKeys.FILEMGR_ENABLED_DEFAULT;
+    /** 平板端负一屏优化总开关（系统桌面与智能助理共用）。 */
+    private static volatile boolean homeOptimizeEnabled = PrefKeys.HOME_OPTIMIZE_ENABLED_DEFAULT;
+    /** 负一屏小部件堆叠解锁开关（智能助理进程读取）。 */
+    private static volatile boolean homeStackEnabled = PrefKeys.HOME_STACK_ENABLED_DEFAULT;
+    /** 手机版智能助理布局适配开关（智能助理进程读取）。 */
+    private static volatile boolean homeAssistantLayoutFit =
+            PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT;
+    /** 负一屏小部件缩放（%，100 = 优化默认大小）。 */
+    private static volatile float homeWidgetZoomPercent = PrefKeys.HOME_WIDGET_ZOOM_DEFAULT;
     /** 右键菜单显示的操作（逗号分隔）。 */
     private static volatile String fileManagerMenuItems = PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT;
     /** 右键菜单的完整顺序（逗号分隔，含未启用的项）。 */
@@ -256,6 +265,27 @@ public final class HookPrefs {
         try {
             fileManagerEnabled = p.getBoolean(
                     PrefKeys.FILEMGR_ENABLED, PrefKeys.FILEMGR_ENABLED_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            homeOptimizeEnabled = p.getBoolean(
+                    PrefKeys.HOME_OPTIMIZE_ENABLED, PrefKeys.HOME_OPTIMIZE_ENABLED_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            homeStackEnabled = p.getBoolean(
+                    PrefKeys.HOME_STACK_ENABLED, PrefKeys.HOME_STACK_ENABLED_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            homeAssistantLayoutFit = p.getBoolean(
+                    PrefKeys.HOME_ASSISTANT_LAYOUT_FIT,
+                    PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            homeWidgetZoomPercent = p.getFloat(
+                    PrefKeys.HOME_WIDGET_ZOOM_PERCENT, PrefKeys.HOME_WIDGET_ZOOM_DEFAULT);
         } catch (Throwable ignored) {
         }
         try {
@@ -607,6 +637,26 @@ public final class HookPrefs {
 
     public static boolean fileManagerEnabled() {
         return fileManagerEnabled;
+    }
+
+    // ---- 平板端负一屏优化（智能助理小部件） ----
+
+    public static boolean homeOptimizeEnabled() {
+        return homeOptimizeEnabled;
+    }
+
+    public static boolean homeStackEnabled() {
+        return homeStackEnabled;
+    }
+
+    public static boolean homeAssistantLayoutFit() {
+        return homeAssistantLayoutFit;
+    }
+
+    /** 小部件缩放（%），夹在 UI 同款区间内。 */
+    public static float homeWidgetZoomPercent() {
+        return Math.max(PrefKeys.HOME_WIDGET_ZOOM_MIN,
+                Math.min(PrefKeys.HOME_WIDGET_ZOOM_MAX, homeWidgetZoomPercent));
     }
 
     /** 右键菜单显示的操作（逗号分隔）。 */

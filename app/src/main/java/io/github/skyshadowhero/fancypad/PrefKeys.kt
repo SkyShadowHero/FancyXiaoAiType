@@ -801,4 +801,32 @@ object PrefKeys {
     /** 「解锁平板负一屏」总开关（默认关）。 */
     const val HOME_UNLOCK_ENABLED = "home_unlock_enabled"
     const val HOME_UNLOCK_ENABLED_DEFAULT = false
+
+    /** 「解锁负一屏入口」：放开桌面设置里的智能助理设置入口（默认关）。 */
+    const val HOME_ENTRY_ENABLED = "home_entry_enabled"
+    const val HOME_ENTRY_ENABLED_DEFAULT = false
+
+    /** 「平板端负一屏优化」总开关（默认关）：修复负一屏小部件网格。 */
+    const val HOME_OPTIMIZE_ENABLED = "home_optimize_enabled"
+    const val HOME_OPTIMIZE_ENABLED_DEFAULT = false
+
+    /** 「解锁小部件堆叠」：放开平板下被禁用的负一屏小部件拖拽堆叠（默认关）。 */
+    const val HOME_STACK_ENABLED = "home_stack_enabled"
+    const val HOME_STACK_ENABLED_DEFAULT = false
+
+    /** 「适配手机版智能助理布局」：放宽负一屏底部弹层的手机宽度（默认开）。 */
+    const val HOME_ASSISTANT_LAYOUT_FIT = "home_assistant_layout_fit"
+    const val HOME_ASSISTANT_LAYOUT_FIT_DEFAULT = true
+
+    /**
+     * 负一屏小部件缩放（%）。
+     *
+     * 100% 是平板优化后的默认大小；可调小或放大（50%–200%）。
+     * 旧键 `home_widget_scale_percent` 直接存屏幕短边比例，已废弃。
+     * 只在「平板端负一屏优化」打开时生效。
+     */
+    const val HOME_WIDGET_ZOOM_PERCENT = "home_widget_zoom_percent"
+    const val HOME_WIDGET_ZOOM_DEFAULT = 100f
+    const val HOME_WIDGET_ZOOM_MIN = 50f
+    const val HOME_WIDGET_ZOOM_MAX = 200f
 }

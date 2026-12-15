@@ -16,6 +16,7 @@ import top.yukonga.miuix.kmp.icon.symbol.KeyboardStylus
 import top.yukonga.miuix.kmp.icon.symbol.Layers
 import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.icon.symbol.ListView
+import top.yukonga.miuix.kmp.icon.symbol.PhoneIcon
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.icon.symbol.Stylus
@@ -35,11 +36,14 @@ import top.yukonga.miuix.kmp.symbol.toImageVector
  */
 internal object AppIcons {
 
-    /** 首页标签 / 系统桌面域：HyperOS 的桌面符号。 */
+    /** 首页标签：HyperOS 的桌面符号。 */
     val Home: ImageVector = MiuixIcons.Symbol.Desktop.toImageVector()
 
-    /** 系统桌面域（与 [Home] 同图标，语义名分开便于以后单独调整）。 */
-    val Desktop: ImageVector = Home
+    /** 负一屏解锁域：手机符号。 */
+    val Phone: ImageVector = MiuixIcons.Symbol.PhoneIcon.toImageVector()
+
+    /** 负一屏解锁域（语义别名）。 */
+    val Desktop: ImageVector = Phone
 
     /** 平行窗口动画（平板动画修复）：左右分屏符号。 */
     val SplitScreenHorizontal: ImageVector = MiuixIcons.Symbol.IcSplitScreenHorizontal.toImageVector()

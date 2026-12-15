@@ -43,6 +43,12 @@ class XposedEntry : XposedModule() {
         /** 小米文件管理器：键鼠适配域（见 [FileManagerHooks]）。 */
         const val FILE_MANAGER_PACKAGE = "com.android.fileexplorer"
 
+        /** 系统桌面：Flutter AOT，负一屏改动由 native 库完成。 */
+        const val HOME_PACKAGE = "com.miui.home"
+
+        /** 智能助理（负一屏）：小部件网格 Hook。 */
+        const val PERSONAL_ASSISTANT_PACKAGE = "com.miui.personalassistant"
+
         /** 每个功能域的安装最多试几次。 */
         const val INSTALL_MAX_ATTEMPTS = 3
 
@@ -129,6 +135,9 @@ class XposedEntry : XposedModule() {
      * 只对已知的这个 UI 结构成立，绝不能顺手套到别的应用上。
      */
     private val fileManagerHooks by lazy { FileManagerHooks(this) }
+
+    /** 智能助理（负一屏）小部件网格修复。 */
+    private val appVaultHooks by lazy { AppVaultHooks(this) }
 
     @Volatile
     private var processName: String? = null
@@ -289,6 +298,29 @@ class XposedEntry : XposedModule() {
             }
 
             /**
+             * 系统桌面是 Flutter AOT：桌面的逻辑都在 libapp.so。模块仍会被 LSPosed 注入
+             * 到它的 Java 进程里，这里只负责把 native 库真正加载起来（native_init.list
+             * 只是登记入口，框架不会替模块 dlopen）。
+             */
+            HOME_PACKAGE -> {
+                L.i("event=package_ready package=$pkg process=$processName")
+                runCatching {
+                    System.loadLibrary("fancypad_home_native")
+                    L.i("event=home_native_loaded")
+                }.onFailure { L.e("event=home_native_load_failed", it) }
+            }
+
+            /**
+             * 智能助理（负一屏）：修复平板横屏 4 列网格，并提供小部件大小/间距调节。
+             * 只在这个包自己的进程里装，不影响其它普通应用的右键菜单域。
+             */
+            PERSONAL_ASSISTANT_PACKAGE -> {
+                L.i("event=package_ready package=$pkg process=$processName")
+                HookPrefs.bind(this)
+                installWithRetry("appvault") { appVaultHooks.install(cl) }
+            }
+
+            /**
              * 其余包 = 用户自己加进作用域的「普通应用」，走应用侧功能域。
              *
              * 只处理命令行里真的会弹菜单的应用；模块自己的设置界面没有右键菜单，
@@ -405,6 +437,7 @@ class XposedEntry : XposedModule() {
         // 不 reset 的话 installWithRetry("sysui_*") 会直接早退。
         embeddingHooks.resetInstalled()
         captionHooks.resetInstalled()
+        appVaultHooks.resetInstalled()
         retryCounts.clear()
         installForPackage(pkg, cl)
     }
