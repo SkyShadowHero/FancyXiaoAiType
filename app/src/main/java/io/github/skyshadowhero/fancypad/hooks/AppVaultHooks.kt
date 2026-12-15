@@ -1,9 +1,14 @@
 package io.github.skyshadowhero.fancypad.hooks
 
 import android.content.Context
+import android.content.res.Configuration
+import android.util.DisplayMetrics
+import android.view.Window
+import android.view.WindowManager
 import io.github.libxposed.api.XposedInterface
 import io.github.skyshadowhero.fancypad.L
 import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
@@ -59,6 +64,16 @@ class AppVaultHooks(private val module: XposedInterface) {
         const val BASIC_FRAGMENT_CLASS =
             "com.miui.personalassistant.picker.fragment.BasicFragment"
         const val DRAG_HELPER_CLASS = "o9.c"
+        const val PHONE_DEVICE_ADAPTER_CLASS =
+            "com.miui.personalassistant.device.PhoneDeviceAdapter"
+        const val DEVICE_ADAPTER_CLASS =
+            "com.miui.personalassistant.device.DeviceAdapter"
+        const val ASSISTANT_OVERLAY_WINDOW_CLASS =
+            "com.miui.personalassistant.core.overlay.AssistantOverlayWindow"
+        const val ASSIST_CONTENT_VIEW_CLASS =
+            "com.miui.personalassistant.core.view.AssistContentView"
+        const val SLIDING_PANE_STATE_MANAGER_CLASS =
+            "com.miui.launcher.overlay.server.pane.SlidingPaneStateManager"
     }
 
     @Volatile
@@ -94,6 +109,9 @@ class AppVaultHooks(private val module: XposedInterface) {
 
     /** 记录 ItemInfo 被我们放大前的宿主原始 span，供「添加到桌面」时还原。 */
     private val hostSpans = WeakHashMap<Any, Pair<Int, Int>>()
+
+    private val padLastOrientation = WeakHashMap<Any, Int>()
+    private val padLastScreenSize = WeakHashMap<Any, Int>()
 
     /** 热重载后重新安装用：放掉幂等守卫。 */
     fun resetInstalled() {
@@ -302,6 +320,11 @@ class AppVaultHooks(private val module: XposedInterface) {
         //    添加到桌面则还原宿主原始 span，保证桌面布局不被放大。
         if (hookPickerScope(cl)) ok++
 
+        // 8) 手机版智能助理跑在平板上时，PhoneDeviceAdapter 不处理横竖屏旋转
+        //    （只会强制把所有配置改回竖屏）。这里在平板旋转后重算网格、通知内容视图
+        //    重新布局，并重新应用滑出进度，避免空白和负一屏整体偏到右侧。
+        if (hookPadOrientation(cl)) ok++
+
         if (ok > 0) installed = true
         L.i("event=appvault_install_done hooks=$ok")
         return ok > 0
@@ -422,6 +445,197 @@ class AppVaultHooks(private val module: XposedInterface) {
             c = c.superclass
         }
         return null
+    }
+
+    private fun findFieldByTypeName(cls: Class<*>, typeName: String): Field? {
+        var c: Class<*>? = cls
+        while (c != null) {
+            val field = runCatching {
+                c!!.declaredFields.firstOrNull { it.type.name == typeName }
+            }.getOrNull()
+            if (field != null) return field.apply { isAccessible = true }
+            c = c.superclass
+        }
+        return null
+    }
+
+    /**
+     * 手机版智能助理的 PhoneDeviceAdapter 是为手机写的：收到配置变化时只会调用
+     * checkOrientation()，把兼容配置强行改回竖屏，既不重算网格也不通知内容视图。
+     * 平板横竖屏切换时就会出现空白或整页停在旧宽度位置。
+     *
+     * 「平板端负一屏优化」打开且是非折叠平板（sw>=600）时接管这次配置变化：
+     * 1. 把真实方向/尺寸写回主题 Context；
+     * 2. 重算 CellConfig 网格；
+     * 3. 通知 AssistContentView 方向/尺寸变化；
+     * 4. 重新应用滑出状态，修正 translation，避免负一屏偏到右侧。
+     */
+    private fun hookPadOrientation(cl: ClassLoader): Boolean {
+        return runCatching {
+            val cls = cl.loadClass(PHONE_DEVICE_ADAPTER_CLASS)
+            val overlayField = findFieldByTypeName(cls, ASSISTANT_OVERLAY_WINDOW_CLASS)
+                ?: error("DeviceAdapter.mOverlay not found")
+            val contentField = findFieldByTypeName(cls, ASSIST_CONTENT_VIEW_CLASS)
+                ?: error("DeviceAdapter.mContentView not found")
+            val overlayCls = cl.loadClass(ASSISTANT_OVERLAY_WINDOW_CLASS)
+            val themedContextField = findFieldInHierarchy(overlayCls, "G")
+                ?: findFieldByTypeName(overlayCls, "android.content.Context")
+                ?: error("AssistantOverlayWindow.G not found")
+            val stateManagerField =
+                findFieldByTypeName(overlayCls, SLIDING_PANE_STATE_MANAGER_CLASS)
+                    ?: error("SlidingPaneStateManager field not found")
+            val windowField = findFieldByTypeName(overlayCls, "android.view.Window")
+            val deviceAdapterCls = cl.loadClass(DEVICE_ADAPTER_CLASS)
+            val cellConfigCls = cl.loadClass(CELL_CONFIG_CLASS)
+            val refreshGrid = cellConfigCls.getMethod(
+                "b",
+                Context::class.java,
+                deviceAdapterCls,
+            )
+            val contentCls = contentField.type
+            val onOrientation = contentCls.getMethod(
+                "onScreenOrientationChanged",
+                Int::class.javaPrimitiveType!!,
+            )
+            val onSize = contentCls.getMethod(
+                "onScreenSizeChanged",
+                Int::class.javaPrimitiveType!!,
+            )
+            val stateApply = stateManagerField.type.getMethod("e")
+            val onConfig = cls.declaredMethods.firstOrNull {
+                it.name == "onConfigurationChanged" &&
+                    it.parameterCount == 1 &&
+                    it.parameterTypes[0] == Configuration::class.java
+            } ?: error("PhoneDeviceAdapter.onConfigurationChanged not found")
+
+            module.hook(onConfig)
+                .setId("appvault_pad_orientation")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val adapter = chain.getThisObject()
+                    val config = chain.getArg(0) as? Configuration
+                    if (HookPrefs.homeOptimizeEnabled() &&
+                        config != null &&
+                        config.smallestScreenWidthDp >= 600
+                    ) {
+                        runCatching {
+                            val overlay = overlayField.get(adapter)
+                            val themed = themedContextField.get(overlay) as? Context
+                            val content = contentField.get(adapter) as? android.view.View
+                            if (overlay != null && themed != null && content != null) {
+                                applyPadRotation(
+                                    adapter = adapter,
+                                    overlay = overlay,
+                                    config = config,
+                                    content = content,
+                                    themedContext = themed,
+                                    refreshGrid = refreshGrid,
+                                    onOrientation = onOrientation,
+                                    onSize = onSize,
+                                    stateManagerField = stateManagerField,
+                                    stateApply = stateApply,
+                                    windowField = windowField,
+                                )
+                            }
+                        }.onFailure { L.e("event=appvault_pad_rotation_failed", it) }
+                        null
+                    } else {
+                        chain.proceed()
+                    }
+                }
+            L.i("event=appvault_hook_installed target=PhoneDeviceAdapter#onConfigurationChanged")
+            true
+        }.getOrElse {
+            L.e("event=appvault_pad_orientation_hook_failed", it)
+            false
+        }
+    }
+
+    private fun applyPadRotation(
+        adapter: Any,
+        overlay: Any,
+        config: Configuration,
+        content: android.view.View,
+        themedContext: Context,
+        refreshGrid: Method,
+        onOrientation: Method,
+        onSize: Method,
+        stateManagerField: Field,
+        stateApply: Method,
+        windowField: Field?,
+    ) {
+        val oldOrientation = padLastOrientation[overlay]
+        val oldSize = padLastScreenSize[overlay]
+        val newSize = config.screenLayout and 15
+        val oldTranslation = content.translationX
+        val wasOpen = oldTranslation > 1f
+        val orientationChanged =
+            oldOrientation == null || oldOrientation != config.orientation
+        val sizeChanged = oldSize != null && oldSize != newSize
+
+        updateContextConfig(themedContext, config)
+        (overlay as? Context)?.let { updateContextConfig(it, config) }
+
+        runCatching { refreshGrid.invoke(null, themedContext, adapter) }
+            .onFailure { L.e("event=appvault_pad_rotation_grid_failed", it) }
+        if (orientationChanged) {
+            runCatching { onOrientation.invoke(content, config.orientation) }
+                .onFailure { L.e("event=appvault_pad_rotation_content_failed", it) }
+        }
+        if (sizeChanged) {
+            runCatching { onSize.invoke(content, newSize) }
+                .onFailure { L.e("event=appvault_pad_rotation_size_failed", it) }
+        }
+        padLastOrientation[overlay] = config.orientation
+        padLastScreenSize[overlay] = newSize
+
+        // 重新应用当前滑出状态：横屏切竖屏时 translation 仍停在旧宽度，
+        // 不重算就会整页偏到右侧。
+        runCatching {
+            stateManagerField.get(overlay)?.let { stateApply.invoke(it) }
+        }.onFailure { L.e("event=appvault_pad_rotation_state_failed", it) }
+
+        runCatching {
+            content.requestLayout()
+            content.invalidate()
+            (content.parent as? android.view.View)?.requestLayout()
+            windowField?.get(overlay)?.let { (it as Window).decorView?.requestLayout() }
+        }
+        // 旋转后布局会把内容重新放到 -newWidth；如果滑出状态是展开的，
+        // 必须把 translation 重新对齐到新宽度，否则会停在右侧/空白。
+        // 在下一帧布局完成后再兜底一次，避免状态机动画未结束时 e() 被跳过。
+        content.post {
+            runCatching {
+                if (wasOpen) {
+                    content.translationX = -content.left.toFloat()
+                }
+                L.i(
+                    "event=appvault_pad_rotation_relayout wasOpen=$wasOpen " +
+                        "oldTx=$oldTranslation width=${content.width} left=${content.left} " +
+                        "translationX=${content.translationX}",
+                )
+            }.onFailure { L.e("event=appvault_pad_rotation_relayout_failed", it) }
+        }
+        L.i(
+            "event=appvault_pad_rotation orientation=${config.orientation} " +
+                "size=$newSize orientationChanged=$orientationChanged sizeChanged=$sizeChanged " +
+                "wasOpen=$wasOpen",
+        )
+    }
+
+    private fun updateContextConfig(context: Context, config: Configuration) {
+        runCatching {
+            val resources = context.resources
+            val metrics = resources.displayMetrics
+            val real = DisplayMetrics()
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            wm?.defaultDisplay?.getRealMetrics(real)
+            if (real.widthPixels > 0 && real.heightPixels > 0) {
+                metrics.widthPixels = real.widthPixels
+                metrics.heightPixels = real.heightPixels
+            }
+            resources.updateConfiguration(Configuration(config), metrics)
+        }.onFailure { L.e("event=appvault_pad_rotation_context_failed", it) }
     }
 
     /**
