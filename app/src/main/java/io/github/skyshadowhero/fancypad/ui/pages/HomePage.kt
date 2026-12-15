@@ -57,6 +57,9 @@ import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
+/** 首页功能磁贴最多显示几个（随机挑，完整列表在「功能」页）。 */
+private const val HOME_TILE_LIMIT = 6
+
 /**
  * 首页：KernelSU 风格的卡片，一眼看清「这个模块现在到底有没有在生效」。
  *
@@ -83,6 +86,10 @@ fun HomePage(
     val api = RemoteConfig.apiVersion()
     val framework = RemoteConfig.frameworkName()
     val uriHandler = LocalUriHandler.current
+
+    // 首页磁贴只放一部分功能域：随机挑 6 个，其余走「功能」页。
+    // 用 remember 固定本次组合，滚动重组时顺序不会乱跳。
+    val homeScopes = remember { AppScope.entries.shuffled().take(HOME_TILE_LIMIT) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(padding),
@@ -164,11 +171,11 @@ fun HomePage(
             )
         }
 
-        // ---------------- 功能入口（磁贴） ----------------
+        // ---------------- 功能入口（磁贴，随机 6 个） ----------------
         item { SmallTitle("功能") }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppScope.entries.chunked(3).forEach { rowScopes ->
+                homeScopes.chunked(3).forEach { rowScopes ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         rowScopes.forEach { scope ->
                             val available = scope.inScope(scopePackages)
