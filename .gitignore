@@ -30,3 +30,6 @@ keystore.properties
 
 # 本地构建缓存 / 临时分析产物
 .workbuddy/
+
+# CMake 构建缓存（NDK 生成）
+app/.cxx/

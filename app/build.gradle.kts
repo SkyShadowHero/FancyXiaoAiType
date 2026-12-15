@@ -31,8 +31,30 @@ android {
         minSdk = 35
         targetSdk = 37
         // versionCode 用 major*10000 + minor*10 + patch，便于后续按语义递增
-        versionCode = 10025
-        versionName = "1.2.5"
+        versionCode = 10026
+        versionName = "1.2.6"
+
+        // com.miui.home 是 Flutter AOT，没有 Java 层可 hook；「解锁负一屏」只能由
+        // 这个 native 库在桌面进程里改 libapp.so 的机器码（见 src/main/cpp/home_unlock.cpp）。
+        // LSPosed 通过 META-INF/xposed/native_init.list 把它注入作用域进程。
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_STL=none")
+            }
+        }
+    }
+
+    // 本机 NDK / CMake 版本固定，避免换机器后 NDK 漂移导致 so 不兼容。
+    ndkVersion = "28.2.13676358"
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "4.1.2"
+        }
     }
 
     signingConfigs {

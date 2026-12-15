@@ -160,6 +160,10 @@ class AppUiState {
     var appMenuIcons by mutableStateOf(PrefKeys.APPMENU_ICONS_DEFAULT)
     var appMenuApps by mutableStateOf("")
 
+    // ---- 系统桌面：解锁平板负一屏（作用域 com.miui.home）----
+    // 桌面没有 Java 层：开关状态靠 HomeUnlockConfig 落成文件，native 库在桌面进程读。
+    var homeUnlockEnabled by mutableStateOf(PrefKeys.HOME_UNLOCK_ENABLED_DEFAULT)
+
     // ---- 文件管理器键鼠（作用域 com.android.fileexplorer，全部默认关闭）----
     var fileMgrEnabled by mutableStateOf(PrefKeys.FILEMGR_ENABLED_DEFAULT)
     var fileMgrMenuItems by mutableStateOf(PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT)
@@ -595,6 +599,11 @@ private fun loadConfigInto(uiState: AppUiState) {
     uiState.appMenuIcons = p.runCatching {
         getBoolean(PrefKeys.APPMENU_ICONS, PrefKeys.APPMENU_ICONS_DEFAULT)
     }.getOrDefault(PrefKeys.APPMENU_ICONS_DEFAULT)
+
+    // ---- 系统桌面：解锁平板负一屏（默认关）----
+    uiState.homeUnlockEnabled = p.runCatching {
+        getBoolean(PrefKeys.HOME_UNLOCK_ENABLED, PrefKeys.HOME_UNLOCK_ENABLED_DEFAULT)
+    }.getOrDefault(PrefKeys.HOME_UNLOCK_ENABLED_DEFAULT)
 
     // ---- 文件管理器键鼠（默认全关）----
     uiState.fileMgrEnabled = p.runCatching {

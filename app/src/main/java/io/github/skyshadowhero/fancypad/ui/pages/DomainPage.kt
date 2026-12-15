@@ -168,6 +168,12 @@ private fun DomainPage(
             scaffoldPadding = scaffoldPadding,
         )
 
+        RouteDesktopUnlock -> DesktopPage(
+            uiState = uiState,
+            padding = padding,
+            scaffoldPadding = scaffoldPadding,
+        )
+
         RouteCaptionFeatures -> CaptionFeaturesPage(
             uiState = uiState,
             padding = padding,

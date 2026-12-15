@@ -786,4 +786,19 @@ object PrefKeys {
     // 曾经还有一条「借小爱自带讯飞 HCR」的路线（反射它的混淆类 `v4.x`），已整体删除：
     // 那条路要吃小爱内部实现、随版本改名就断，而且和系统笔引擎抢同一份引擎状态。
     // ==================================================================
+
+    // ==================================================================
+    // 系统桌面 · 解锁平板负一屏（作用域 com.miui.home）
+    //
+    // 桌面是 Flutter AOT（libapp.so 里是 Dart 机器码），没有 Java 层可 hook，
+    // 只能靠 native 注入改三处分支判定（src/main/cpp/home_unlock.cpp）。
+    //
+    // ⚠ 这个开关的状态**不能**只存在 RemotePreferences 里：桌面进程没有 ART，
+    // 读不到 LSPosed 的远端配置。UI 侧每次改动都会同步写一份
+    // `/sdcard/Android/media/<模块包名>/home_unlock.conf`，native 侧启动时读它。
+    // ==================================================================
+
+    /** 「解锁平板负一屏」总开关（默认关）。 */
+    const val HOME_UNLOCK_ENABLED = "home_unlock_enabled"
+    const val HOME_UNLOCK_ENABLED_DEFAULT = false
 }

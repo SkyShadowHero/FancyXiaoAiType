@@ -657,6 +657,8 @@ internal fun AppScope.enabledIn(s: AppUiState): Boolean = when (this) {
     AppScope.AppMenu -> s.appMenuEnabled
 
     AppScope.FileManager -> s.fileMgrEnabled
+
+    AppScope.Desktop -> s.homeUnlockEnabled
 }
 
 /** 还跑着旧代码的进程数。 */
@@ -673,6 +675,7 @@ private fun AppScope.matchesProcess(name: String): Boolean {
         AppScope.Cursor -> host == "system" || host == "system_server" || host == "android"
         AppScope.Parallel, AppScope.Caption -> host == "com.android.systemui"
         AppScope.FileManager -> host == "com.android.fileexplorer"
+        AppScope.Desktop -> host == "com.miui.home"
         // 右键菜单：注入的是用户自己加的目标应用，这里按「非系统、非输入法」粗判
         AppScope.AppMenu -> host != "com.xiaomi.type" && host != "system" &&
             host != "system_server" && host != "android" && host != "com.android.systemui"
