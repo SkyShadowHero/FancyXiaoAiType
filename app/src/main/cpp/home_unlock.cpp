@@ -3,8 +3,9 @@
 // 桌面是 Flutter 应用：Java 层没有负一屏逻辑，业务全在 libapp.so 的 Dart AOT
 // 里，所以只能改内存里的机器码。本库由 LSPosed 的 HyperOS Runtime native 模块
 // 机制加载（META-INF/xposed/native_init.list 登记 + 调用 native_init），改的是
-// 系统桌面 8.01.03（RELEASE-8.01.03.1029-261123-12081903-R，
-// libapp.so BuildID 4f1bdaed820e3dbb15d9051241b0f9f7，2026-12-08）里两组判定：
+// 系统桌面 8.01.03 里两组判定。补丁不再依赖固定偏移，而是在 libapp.so 的可执行段
+// 里按指令特征扫描（已覆盖 8.01.03.330 / 338 / 343 / 1029 / 1036 等版本），
+// 并直接从命中的 tbnz 解码出跳转目标，版本更新后偏移变化也能自动适配：
 //
 // ── 一、滑出负一屏（home_unlock=1，旧功能，保持兼容）────────────────────
 //
@@ -40,8 +41,8 @@
 // 补丁：把 `1e3f0b0` 的 `tbnz w1,#4,0x1e3f0bc`（0x37200061）改成无条件
 // `b 0x1e3f0bc`（0x14000003）——只改 4 字节，1 条指令，不新增 hook。
 //
-// 为防止桌面换版本后偏移恰好撞上别的指令，除目标字本身的原始字节外，还校验
-// 同一函数相邻的 4 条指令（见 kOptimizeGuards）；任何一条对不上就整组放弃。
+// 每个特征都匹配同一函数内多组指令（含字段/跳转偏移通配），并要求在可执行段内
+// 唯一命中；命中后再校验目标指令确为条件分支，才写入补丁。
 //
 // ── 开关与失败策略 ───────────────────────────────────────────────────────
 //
@@ -53,9 +54,8 @@
 //   home_optimize=1  智能助理小部件网格优化开关（由智能助理自己的 Hook 读取）
 // 两项独立；缺省/读不到都按关处理。旧文件只写 `home_unlock=1` 时照旧只打三处。
 //
-// 三处滑出补丁所在地址同时充当「版本指纹」：定位 libapp.so 时要求这三处都是
-// 原始指令或已打补丁后的指令；新补丁另行做目标字 + 上下文校验。任何一步失败
-// 都只跳过对应补丁，绝不把无关函数改坏。
+// 定位 libapp.so 也改用特征匹配：只认映射开头为 AArch64 ELF 头、且可执行段里
+// 能命中上述特征的映射。任何一步失败都只跳过对应补丁，绝不把无关函数改坏。
 //
 // 所有写入先 mprotect 成 RWX，写完刷指令缓存（__builtin___clear_cache）再还原
 // R-X，并读回校验。
@@ -68,7 +68,7 @@
 //
 //   1. 先按传统 dlopen 情况找一遍（通用）；
 //   2. 找不到就扫 /proc/self/maps，找出「映射开头是 AArch64 ELF 头」且在
-//      base.apk 里的那一段，再用 ELF 程序头确认三处 vaddr 都落在可执行段内。
+//      base.apk 里、可执行段包含补丁特征的 ELF（即 libapp.so）。
 //
 // 开关读取：LSPosed 的 RemotePreferences 存在 /data/adb/lspd（root 0644），
 // 这个进程读不到；模块 App 往 /sdcard/Android/media/<自己包名>/ 写文件不需要
@@ -107,52 +107,123 @@ struct Flags {
     int optimizeVariant;  // 仅调试用：0=放行 isPad（默认），1=直接返回 true
 };
 
-struct Patch {
-    uint32_t vaddr;
-    uint32_t expect;
-    uint32_t replace;
+struct PatternWord {
+    uint32_t value;
+    uint32_t mask;  // 0 = 通配（字段偏移、调用/分支目标随版本变化）
+};
+constexpr uint32_t kExact = 0xffffffffu;
+
+struct SiteSpec {
+    const PatternWord* words;
+    int count;
+    int target_index;
     const char* name;
 };
 
-struct Guard {
-    uint32_t vaddr;
-    uint32_t expect;
+// 每条特征都覆盖「目标 tbnz/tbz + 前后若干条稳定指令」，目标指令位置见
+// SiteSpec.target_index。目标指令本身是条件分支，补丁会解码出它原本的跳转目标，
+// 再生成无条件 B —— 不再写死相对偏移。
+
+// AssistantSwipeController.canInterceptTouch：tbnz w1,#4（isPad 位）跳到返回 true。
+constexpr PatternWord kCanInterceptWords[] = {
+    {0x8b1c8021u, kExact},  // add  x1, x1, x28, lsl #32
+    {0x372002a1u, kExact},  // tbnz w1, #4, ...            <- 目标
+    {0xf9403f40u, kExact},
+    {0u, 0u},               // ldr 字段偏移随版本变化
+    {0xf9402370u, kExact},
+    {0x6b10001fu, kExact},
+    {0x54000061u, kExact},
+    {0xf9403362u, kExact},
+    {0u, 0u},
+    {0u, 0u},
+    {0u, 0u},
+    {0xaa1603e2u, kExact},
+    {0xf81f83a0u, kExact},
+    {0u, 0u},
+    {0xf85f83a1u, kExact},
+    {0xaa0003e3u, kExact},
+    {0u, 0u},
+    {0u, 0u},
+    {0x9100c2c0u, kExact},
+};
+constexpr SiteSpec kCanInterceptSite = {
+    kCanInterceptWords,
+    static_cast<int>(sizeof(kCanInterceptWords) / sizeof(kCanInterceptWords[0])),
+    1,
+    "canInterceptTouch/isPad",
 };
 
-// 小端 32 位指令字：a1 02 20 37 => 0x372002a1 等。
-constexpr Patch kUnlockPatches[] = {
-    {0x1b41588u, 0x372002a1u, 0x14000015u, "canInterceptTouch/isPad"},
-    {0x1406004u, 0x372001a0u, 0x1400000du, "_findActiveController/guardA"},
-    {0x14060a0u, 0x362001a0u, 0x1400000du, "_findActiveController/guardB"},
+// OverlayGetxController._findActiveController 守卫 A：tbnz 跳过拒绝分支。
+constexpr PatternWord kFindActiveGuardAWords[] = {
+    {0xb8407001u, kExact},
+    {0x8b1c8021u, kExact},
+    {0u, 0u},               // 前置调用目标随版本变化
+    {0x372001a0u, kExact},  // tbnz w0, #4, ...            <- 目标
+    {0xf85f83a0u, kExact},
+    {0xb8457001u, kExact},
+    {0x8b1c8021u, kExact},
+    {0x6b16003fu, kExact},
+    {0x54000081u, kExact},
 };
-constexpr int kUnlockPatchCount =
-    static_cast<int>(sizeof(kUnlockPatches) / sizeof(kUnlockPatches[0]));
+constexpr SiteSpec kFindActiveGuardASite = {
+    kFindActiveGuardAWords,
+    static_cast<int>(sizeof(kFindActiveGuardAWords) / sizeof(kFindActiveGuardAWords[0])),
+    3,
+    "_findActiveController/guardA",
+};
 
-// 解锁「智能助理设置」：_SettingsPageState._isSupportPA 的 isPad 拒绝分支。
-//   0x1e3f0b0: tbnz w1,#4,0x1e3f0bc  (0x37200061)  ; isPad==false 才继续
-//   0x1e3f0b4: add  x0,x22,#0x30     (0x9100c2c0)  ; 返回 false
-//   0x1e3f0b8: b    0x1bd5c88
-// 改成无条件跳到 0x1e3f0bc（继续走非平板的支持性检查）。
-constexpr Patch kOptimizePatchesBypassPad[] = {
-    {0x1e3f0b0u, 0x37200061u, 0x14000003u, "_isSupportPA/isPad->continue"},
+// OverlayGetxController._findActiveController 守卫 B：tbnz 跳过拒绝分支。
+constexpr PatternWord kFindActiveGuardBWords[] = {
+    {0u, 0u},               // 字段加载偏移随版本变化
+    {0x8b1c8021u, kExact},
+    {0u, 0u},               // 前置调用目标随版本变化
+    {0x362001a0u, kExact},  // tbnz w0, #4, ...            <- 目标
+    {0xf85f83a4u, kExact},
+    {0xb8457080u, kExact},
+    {0x8b1c8000u, kExact},
+    {0x6b16001fu, kExact},
+    {0x54000081u, kExact},
+    {0u, 0u},
+    {0u, 0u},
+    {0xb8057080u, kExact},
+    {0x9100c2c0u, kExact},
 };
-// 调试变体：直接跳到「返回 true」（0x1e3f0d4: add x0,x22,#0x20; b ExitFrame）。
-// 用来确认 _isSupportPA 之后的逻辑（Rx 状态 → 设置项）是否还卡别的条件。
-constexpr Patch kOptimizePatchesForceTrue[] = {
-    {0x1e3f0b0u, 0x37200061u, 0x14000009u, "_isSupportPA/force-true"},
+constexpr SiteSpec kFindActiveGuardBSite = {
+    kFindActiveGuardBWords,
+    static_cast<int>(sizeof(kFindActiveGuardBWords) / sizeof(kFindActiveGuardBWords[0])),
+    3,
+    "_findActiveController/guardB",
 };
-constexpr int kOptimizePatchCount = 1;
 
-// 优化补丁的上下文校验：同一函数里相邻指令必须与 8.01.03 一致，
-// 避免换版本后 0x1e3f0b0 恰好落在别的函数里被误改。
-constexpr Guard kOptimizeGuards[] = {
-    {0x1e3f0b4u, 0x9100c2c0u},  // add  x0, x22, #0x30   (isPad 时返回 false)
-    {0x1e3f0bc, 0xaa0003e1u},   // mov  x1, x0           (非平板路径起点)
-    {0x1e3f0c8u, 0xb8423001u},  // ldur w1, [x0, #0x23]  (DeviceTypeManager 字段)
-    {0x1e3f0d4u, 0x910082c0u},  // add  x0, x22, #0x20   (返回 true)
+// _SettingsPageState._isSupportPA：isPad 分支直接返回 false 的 tbnz。
+// 改成无条件跳到 tbnz 原本要去的「非平板路径」。
+constexpr PatternWord kSupportPAWords[] = {
+    {0xb8417001u, kExact},
+    {0x8b1c8021u, kExact},
+    {0x37200061u, kExact},  // tbnz w1, #4, ...            <- 目标
+    {0x9100c2c0u, kExact},  // add  x0, x22, #0x30（返回 false）
+    {0u, 0u},               // 返回 false 的分支目标随版本变化
+    {0xaa0003e1u, kExact},
+    {0u, 0u},               // 调用 ExitFrame 的目标随版本变化
+    {0xf85f03a0u, kExact},
+    {0xb8423001u, kExact},
+    {0x8b1c8021u, kExact},
+    {0x37200061u, kExact},
+    {0x910082c0u, kExact},  // add  x0, x22, #0x20（返回 true）
 };
-constexpr int kOptimizeGuardCount =
-    static_cast<int>(sizeof(kOptimizeGuards) / sizeof(kOptimizeGuards[0]));
+constexpr SiteSpec kSupportPASite = {
+    kSupportPAWords,
+    static_cast<int>(sizeof(kSupportPAWords) / sizeof(kSupportPAWords[0])),
+    2,
+    "_isSupportPA/isPad->continue",
+};
+
+struct Patch {
+    uintptr_t site;
+    const char* name;
+};
+
+Flags g_flags = {false, false, 0};
 
 struct ElfImage {
     uintptr_t base;        // 加载偏置（vaddr 0 对应的运行时地址）
@@ -246,63 +317,50 @@ bool parse_elf(uintptr_t map_start, ElfImage* out) {
     return true;
 }
 
-bool elf_covers_exec(const ElfImage& elf, uint32_t vaddr) {
-    for (int i = 0; i < elf.phnum; ++i) {
+bool pattern_word_matches(uint32_t found, const PatternWord& expected) {
+    return expected.mask == 0 || (found & expected.mask) == (expected.value & expected.mask);
+}
+
+// 在 ELF 的可执行段里扫描特征；要求唯一命中，返回目标指令地址。
+bool find_site(uintptr_t base, const ElfImage& elf, const SiteSpec& spec, uintptr_t* out) {
+    int hits = 0;
+    uintptr_t found = 0;
+    const int count = spec.count;
+    for (int i = 0; i < elf.phnum && hits <= 1; ++i) {
         const ElfW(Phdr)& p = elf.ph[i];
-        if (p.p_type != PT_LOAD) continue;
-        if ((p.p_flags & PF_X) == 0) continue;
-        uint64_t begin = p.p_vaddr;
-        uint64_t end = begin + p.p_memsz;
-        if (vaddr >= begin && static_cast<uint64_t>(vaddr) + 4 <= end) return true;
+        if (p.p_type != PT_LOAD || (p.p_flags & PF_X) == 0) continue;
+        if (p.p_memsz < static_cast<uint64_t>(count) * sizeof(uint32_t)) continue;
+        const auto* words = reinterpret_cast<const uint32_t*>(base + p.p_vaddr);
+        const size_t word_count = static_cast<size_t>(p.p_memsz / sizeof(uint32_t));
+        for (size_t wi = 0; wi + static_cast<size_t>(count) <= word_count; ++wi) {
+            bool matched = true;
+            for (int j = 0; j < count; ++j) {
+                if (!pattern_word_matches(words[wi + j], spec.words[j])) {
+                    matched = false;
+                    break;
+                }
+            }
+            if (!matched) continue;
+            ++hits;
+            found = base + p.p_vaddr +
+                    (wi + static_cast<size_t>(spec.target_index)) * sizeof(uint32_t);
+            if (hits > 1) break;
+        }
     }
+    if (hits == 1) {
+        *out = found;
+        return true;
+    }
+    if (hits > 1) LOGW("%s: pattern matched %d times, skip", spec.name, hits);
     return false;
 }
 
-// 三处滑出补丁的 vaddr 必须都在同一个 ELF 的可执行段里；
-// libapp_launcher.so（约 16MB）因为不够大，会被这一步自然排除。
-bool elf_contains_all_patches(const ElfImage& elf) {
-    for (const Patch& patch : kUnlockPatches) {
-        if (!elf_covers_exec(elf, patch.vaddr)) return false;
-    }
-    return true;
-}
-
-bool range_is_mapped_readable(uintptr_t address, size_t size) {
-    FILE* fp = fopen("/proc/self/maps", "r");
-    if (fp == nullptr) return false;
-    char line[512];
-    bool ok = false;
-    while (fgets(line, sizeof(line), fp) != nullptr) {
-        unsigned long long start = 0;
-        unsigned long long end = 0;
-        char perms[8] = {0};
-        if (sscanf(line, "%llx-%llx %7s", &start, &end, perms) != 3) continue;
-        if (perms[0] != 'r') continue;
-        if (address >= start && address + size <= end) {
-            ok = true;
-            break;
-        }
-    }
-    fclose(fp);
-    return ok;
-}
-
-bool targets_are_mapped(uintptr_t base) {
-    for (const Patch& patch : kUnlockPatches) {
-        if (!range_is_mapped_readable(base + patch.vaddr, sizeof(uint32_t))) return false;
-    }
-    return true;
-}
-
-// 候选 ELF 的三处滑出补丁位置必须是「原始指令」或「已打过补丁的指令」。
-// 这是最后一道保险：偏移/指令对不上（桌面换了版本）就不认这个 ELF。
-bool candidate_matches(uintptr_t base) {
-    for (const Patch& patch : kUnlockPatches) {
-        uint32_t current = 0;
-        memcpy(&current, reinterpret_cast<const void*>(base + patch.vaddr), sizeof(current));
-        if (current != patch.expect && current != patch.replace) return false;
-    }
-    return true;
+// 只要当前开关需要的任一主特征命中，就认为这个 ELF 是 libapp.so。
+bool candidate_has_required_pattern(uintptr_t base, const ElfImage& elf) {
+    uintptr_t site = 0;
+    if (g_flags.unlock && find_site(base, elf, kCanInterceptSite, &site)) return true;
+    if (g_flags.optimize && find_site(base, elf, kSupportPASite, &site)) return true;
+    return false;
 }
 
 struct LibSearch {
@@ -322,8 +380,8 @@ int find_libapp_dlopen_cb(dl_phdr_info* info, size_t, void* data) {
     return 1;
 }
 
-// 桌面引擎是手动 mmap 的：扫 maps，找出映射开头就是 ELF 头、并且包含全部
-// 三处补丁地址的那一段（即 libapp.so），返回它的加载偏置。
+// 桌面引擎是手动 mmap 的：扫 maps，找出映射开头就是 ELF 头、且可执行段能
+// 命中补丁特征的那一段（即 libapp.so），返回它的加载偏置。
 uintptr_t find_libapp_via_maps() {
     FILE* fp = fopen("/proc/self/maps", "r");
     if (fp == nullptr) return 0;
@@ -344,9 +402,7 @@ uintptr_t find_libapp_via_maps() {
 
         ElfImage elf{0, nullptr, 0};
         if (!parse_elf(static_cast<uintptr_t>(start), &elf)) continue;
-        if (!elf_contains_all_patches(elf)) continue;
-        if (!targets_are_mapped(elf.base)) continue;
-        if (!candidate_matches(elf.base)) continue;
+        if (!candidate_has_required_pattern(elf.base, elf)) continue;
 
         result = elf.base;
         LOGI("found libapp.so via maps: map=%p base=%p offset=0x%llx",
@@ -361,84 +417,92 @@ uintptr_t find_libapp_via_maps() {
 uintptr_t find_libapp() {
     LibSearch search{0, false};
     dl_iterate_phdr(find_libapp_dlopen_cb, &search);
-    if (search.found && targets_are_mapped(search.base) && candidate_matches(search.base)) {
-        return search.base;
+    if (search.found) {
+        ElfImage elf{0, nullptr, 0};
+        if (parse_elf(search.base, &elf) &&
+            candidate_has_required_pattern(search.base, elf)) {
+            return search.base;
+        }
     }
     return find_libapp_via_maps();
 }
 
 // ---------------- 打补丁 ----------------
 
-bool apply_patch(uintptr_t base, const Patch& patch) {
-    auto* target = reinterpret_cast<uint32_t*>(base + patch.vaddr);
+// TBZ/TBNZ 的 imm14 是 PC 相对的有符号偏移；B 的 imm26 同理。
+bool decode_tbz_target(uintptr_t pc, uint32_t insn, uintptr_t* out) {
+    const uint32_t op = insn & 0x7f000000u;
+    if (op != 0x36000000u && op != 0x37000000u) return false;
+    uint32_t imm14 = (insn >> 5) & 0x3fffu;
+    if (imm14 & 0x2000u) imm14 |= 0xffffc000u;
+    *out = pc + (static_cast<intptr_t>(static_cast<int32_t>(imm14)) << 2);
+    return true;
+}
+
+bool encode_branch(uintptr_t from, uintptr_t to, uint32_t* out) {
+    const intptr_t delta = static_cast<intptr_t>(to) - static_cast<intptr_t>(from);
+    if ((delta & 3) != 0) return false;
+    const int64_t imm = delta >> 2;
+    if (imm < -(1LL << 25) || imm >= (1LL << 25)) return false;
+    *out = 0x14000000u | (static_cast<uint32_t>(imm) & 0x03ffffffu);
+    return true;
+}
+
+// 把目标位置的条件分支改成无条件 B，跳转到它原本的目标。
+// force_true 仅用于调试变体（_isSupportPA 直接返回 true），沿用原相对偏移 +0x24。
+bool apply_branch_patch(uintptr_t site, const char* name, bool force_true) {
+    auto* target = reinterpret_cast<uint32_t*>(site);
     uint32_t current = 0;
     memcpy(&current, target, sizeof(current));
 
-    if (current == patch.replace) {
-        LOGI("%s: already patched", patch.name);
+    if ((current & 0xfc000000u) == 0x14000000u) {
+        LOGI("%s: already patched", name);
         return true;
     }
-    if (current != patch.expect) {
-        LOGE("%s: unexpected 0x%08x at %p, skip", patch.name, current,
-             static_cast<void*>(target));
+
+    uintptr_t dest = 0;
+    if (force_true) {
+        dest = site + 0x24;
+    } else if (!decode_tbz_target(site, current, &dest)) {
+        LOGE("%s: target 0x%08x is not tbz/tbnz, skip", name, current);
+        return false;
+    }
+
+    uint32_t replace = 0;
+    if (!encode_branch(site, dest, &replace)) {
+        LOGE("%s: branch target out of range", name);
         return false;
     }
 
     const long page_size = sysconf(_SC_PAGESIZE);
     const uintptr_t page =
-        reinterpret_cast<uintptr_t>(target) & ~static_cast<uintptr_t>(page_size - 1);
+        static_cast<uintptr_t>(site) & ~static_cast<uintptr_t>(page_size - 1);
     if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(page_size),
                  PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
-        LOGE("%s: mprotect RWX failed", patch.name);
+        LOGE("%s: mprotect RWX failed", name);
         return false;
     }
 
-    memcpy(target, &patch.replace, sizeof(patch.replace));
+    memcpy(target, &replace, sizeof(replace));
     __builtin___clear_cache(reinterpret_cast<char*>(target),
-                            reinterpret_cast<char*>(target) + sizeof(patch.replace));
+                            reinterpret_cast<char*>(target) + sizeof(replace));
 
     if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(page_size),
                  PROT_READ | PROT_EXEC) != 0) {
-        LOGE("%s: mprotect restore failed", patch.name);
+        LOGE("%s: mprotect restore failed", name);
         return false;
     }
 
     uint32_t verify = 0;
     memcpy(&verify, target, sizeof(verify));
-    if (verify != patch.replace) {
-        LOGE("%s: verify failed (0x%08x)", patch.name, verify);
+    if (verify != replace) {
+        LOGE("%s: verify failed (0x%08x)", name, verify);
         return false;
     }
-    LOGI("%s: patched at %p", patch.name, static_cast<void*>(target));
+    LOGI("%s: patched at %p (0x%08x -> 0x%08x)", name, static_cast<void*>(target),
+         current, replace);
     return true;
 }
-
-// 优化补丁的版本校验：目标字（expect/replace）由 apply_patch 校验，
-// 这里额外校验同一函数里的相邻指令，全部对上才允许打。
-bool optimize_context_matches(uintptr_t base) {
-    for (int i = 0; i < kOptimizeGuardCount; ++i) {
-        const Guard& g = kOptimizeGuards[i];
-        if (!range_is_mapped_readable(base + g.vaddr, sizeof(uint32_t))) return false;
-        uint32_t current = 0;
-        memcpy(&current, reinterpret_cast<const void*>(base + g.vaddr), sizeof(current));
-        if (current != g.expect) {
-            LOGW("optimize guard 0x%x mismatch: 0x%08x (want 0x%08x)", g.vaddr, current,
-                 g.expect);
-            return false;
-        }
-    }
-    return true;
-}
-
-int apply_patches(uintptr_t base, const Patch* patches, int count) {
-    int patched = 0;
-    for (int i = 0; i < count; ++i) {
-        if (apply_patch(base, patches[i])) ++patched;
-    }
-    return patched;
-}
-
-Flags g_flags = {false, false, 0};
 
 void* worker(void*) {
     // libapp.so 一般由桌面引擎在进程启动后很快映射进来；桌面进程也可能被系统
@@ -454,19 +518,37 @@ void* worker(void*) {
         return nullptr;
     }
 
+    ElfImage elf{0, nullptr, 0};
+    if (!parse_elf(base, &elf)) {
+        LOGE("libapp.so ELF header parse failed at %p", reinterpret_cast<void*>(base));
+        return nullptr;
+    }
+
     if (g_flags.unlock) {
-        int patched = apply_patches(base, kUnlockPatches, kUnlockPatchCount);
-        LOGI("unlock done: %d/%d", patched, kUnlockPatchCount);
+        int patched = 0;
+        const SiteSpec* specs[] = {
+            &kCanInterceptSite,
+            &kFindActiveGuardASite,
+            &kFindActiveGuardBSite,
+        };
+        for (const SiteSpec* spec : specs) {
+            uintptr_t site = 0;
+            if (!find_site(base, elf, *spec, &site)) {
+                LOGW("%s: pattern not found", spec->name);
+                continue;
+            }
+            if (apply_branch_patch(site, spec->name, false)) ++patched;
+        }
+        LOGI("unlock done: %d/3", patched);
     }
     if (g_flags.optimize) {
-        const Patch* set = kOptimizePatchesBypassPad;
-        if (g_flags.optimizeVariant == 1) set = kOptimizePatchesForceTrue;
-        if (optimize_context_matches(base)) {
-            int patched = apply_patches(base, set, kOptimizePatchCount);
-            LOGI("optimize done (variant=%d): %d/%d", g_flags.optimizeVariant, patched,
-                 kOptimizePatchCount);
+        uintptr_t site = 0;
+        if (!find_site(base, elf, kSupportPASite, &site)) {
+            LOGW("%s: pattern not found", kSupportPASite.name);
         } else {
-            LOGE("optimize skipped: libapp.so is not the expected 8.01.03 build");
+            const bool force_true = g_flags.optimizeVariant == 1;
+            const bool ok = apply_branch_patch(site, kSupportPASite.name, force_true);
+            LOGI("optimize done (variant=%d): %d/1", g_flags.optimizeVariant, ok ? 1 : 0);
         }
     }
     return nullptr;

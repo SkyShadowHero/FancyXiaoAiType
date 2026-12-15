@@ -208,12 +208,20 @@ fun AppShell(
     val miuixSnackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val forceStopPackages = remember(scopePackages, runningTargets) {
+        val packageManager = context.applicationContext.packageManager
         buildSet {
             // 两个主要目标始终提供，LSPosed 暂时未连接时仍可手动强制关闭。
             add("com.xiaomi.type")
             add("com.android.systemui")
             addAll(scopePackages)
-            runningTargets.forEach { add(it.processName.substringBefore(':')) }
+            runningTargets.forEach { target ->
+                val owner = AppForceStopper.resolveRunningPackage(
+                    packageManager,
+                    target.processName,
+                    target.uid,
+                )
+                add(owner ?: target.processName.substringBefore(':'))
+            }
         }.filterTo(linkedSetOf()) {
             it != BuildConfig.APPLICATION_ID && AppForceStopper.isForceStoppablePackage(it)
         }

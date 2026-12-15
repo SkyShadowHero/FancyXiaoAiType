@@ -191,7 +191,7 @@ enum class AppScope(
         label = "负一屏解锁",
         pkg = "com.miui.home",
         pages = listOf(RouteDesktopUnlock),
-        requiredScope = listOf("com.miui.home"),
+        requiredScope = listOf("com.miui.home", "com.miui.personalassistant"),
         icon = AppIcons.Phone,
     ),
 

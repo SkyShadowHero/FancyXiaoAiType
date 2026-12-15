@@ -52,6 +52,13 @@ class AppVaultHooks(private val module: XposedInterface) {
             "com.miui.personalassistant.widget.edit.EditAppWidgetFragment"
         const val MAML_EDIT_FRAGMENT_CLASS =
             "com.miui.personalassistant.maml.edit.MamlEditFragment"
+        const val PICKER_HOME_ACTIVITY_CLASS =
+            "com.miui.personalassistant.picker.business.home.pages.PickerHomeActivity"
+        const val PICKER_FILTER_FRAGMENT_CLASS =
+            "com.miui.personalassistant.picker.business.filter.PickerFilterFragment"
+        const val BASIC_FRAGMENT_CLASS =
+            "com.miui.personalassistant.picker.fragment.BasicFragment"
+        const val DRAG_HELPER_CLASS = "o9.c"
     }
 
     @Volatile
@@ -81,6 +88,13 @@ class AppVaultHooks(private val module: XposedInterface) {
 
     private val resizedParents = WeakHashMap<Any, Boolean>()
 
+    /** 宿主 picker 的 openSource：1=负一屏，2=桌面，3=其他；-1=未知（按负一屏处理）。 */
+    @Volatile
+    private var pickerOpenSource: Int = -1
+
+    /** 记录 ItemInfo 被我们放大前的宿主原始 span，供「添加到桌面」时还原。 */
+    private val hostSpans = WeakHashMap<Any, Pair<Int, Int>>()
+
     /** 热重载后重新安装用：放掉幂等守卫。 */
     fun resetInstalled() {
         installed = false
@@ -108,7 +122,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
-                        if (HookPrefs.homeOptimizeEnabled()) {
+                        if (HookPrefs.homeOptimizeEnabled() && isNegativeScreenContext()) {
                             val ctx = chain.getArg(0) as? Context
                             if (ctx != null) {
                                 applyGridFix(ctx, chain.getArg(1), fields)
@@ -143,7 +157,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
-                        if (HookPrefs.homeOptimizeEnabled()) {
+                        if (HookPrefs.homeOptimizeEnabled() && isNegativeScreenContext()) {
                             val info = chain.getArg(0)
                             if (info != null) restoreSpans(info, fields)
                         }
@@ -167,7 +181,10 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
-                        if (HookPrefs.homeOptimizeEnabled() && result != null) {
+                        if (HookPrefs.homeOptimizeEnabled() &&
+                            isNegativeScreenContext() &&
+                            result != null
+                        ) {
                             val tag = result.javaClass.getMethod("getTag").invoke(result)
                             if (tag != null) restoreSpans(tag, fields)
                         }
@@ -281,6 +298,10 @@ class AppVaultHooks(private val module: XposedInterface) {
             "appvault_preview_maml",
         )
 
+        // 7) 负一屏作用域隔离：记录 picker 来源；添加小部件时按目标决定是否恢复 span，
+        //    添加到桌面则还原宿主原始 span，保证桌面布局不被放大。
+        if (hookPickerScope(cl)) ok++
+
         if (ok > 0) installed = true
         L.i("event=appvault_install_done hooks=$ok")
         return ok > 0
@@ -292,10 +313,27 @@ class AppVaultHooks(private val module: XposedInterface) {
         val cfgY = fields.configSpanY.getInt(info)
         // CellLayout 固定 4 列；8x4 等超出网格的规格保持宿主在平板上的 4x2。
         if (cfgX in 1..4 && cfgY in 1..4) {
+            if (!hostSpans.containsKey(info)) {
+                hostSpans[info] = fields.spanX.getInt(info) to fields.spanY.getInt(info)
+            }
             fields.spanX.setInt(info, cfgX)
             fields.spanY.setInt(info, cfgY)
         }
     }
+
+    /** 桌面添加：把之前被负一屏优化改大的 span 还原成宿主原始值。 */
+    private fun restoreHostSpans(info: Any, fields: SpanFields) {
+        val original = hostSpans[info] ?: return
+        fields.spanX.setInt(info, original.first)
+        fields.spanY.setInt(info, original.second)
+    }
+
+    /**
+     * 当前是否在负一屏上下文：除明确从桌面打开（openSource=2）外都应用放大。
+     * 其他入口（openSource=3）可能同时提供「添加到负一屏/桌面」，最终按实际
+     * 添加目标（addWidget / 拖拽的 destination）再决定是否还原宿主原始 span。
+     */
+    private fun isNegativeScreenContext(): Boolean = pickerOpenSource != 2
 
     private fun resolveCellFields(cls: Class<*>): CellFields? {
         // 运行时字段名是 a/b/c/d/e/f/g（jadx 会把前几个重命名成 f22765a 之类的
@@ -375,6 +413,160 @@ class AppVaultHooks(private val module: XposedInterface) {
             parent.layoutParams = plp
         }
         resizedParents[parent] = true
+    }
+
+    private fun findFieldInHierarchy(cls: Class<*>, name: String): Field? {
+        var c: Class<*>? = cls
+        while (c != null) {
+            runCatching { return c!!.getDeclaredField(name).apply { isAccessible = true } }
+            c = c.superclass
+        }
+        return null
+    }
+
+    /**
+     * 负一屏来源跟踪 + 添加目标隔离。
+     *
+     * 宿主的 openSource：1=负一屏、2=桌面、3=其他。只有负一屏上下文才应用小部件
+     * 占位放大；添加到桌面（addWidget/drag 目标 2）时把 span 还原成宿主原始值。
+     */
+    private fun hookPickerScope(cl: ClassLoader): Boolean {
+        var hooked = 0
+
+        runCatching {
+            val cls = cl.loadClass(PICKER_HOME_ACTIVITY_CLASS)
+            val sourceField = cls.getDeclaredField("mOpenSource").apply { isAccessible = true }
+            val readIntent = cls.getDeclaredMethod(
+                "readDataFromIntent",
+                android.content.Intent::class.java,
+            )
+            module.hook(readIntent)
+                .setId("appvault_picker_source")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    runCatching {
+                        val value = sourceField.getInt(chain.getThisObject())
+                        if (value in 1..3) pickerOpenSource = value
+                    }.onFailure { L.e("event=appvault_picker_source_failed", it) }
+                    result
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=PickerHomeActivity#readDataFromIntent")
+
+            val onDestroy = cls.getDeclaredMethod("onDestroy")
+            module.hook(onDestroy)
+                .setId("appvault_picker_source_destroy")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    pickerOpenSource = -1
+                    result
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=PickerHomeActivity#onDestroy")
+        }.onFailure { L.e("event=appvault_picker_source_hook_failed", it) }
+
+        runCatching {
+            val cls = cl.loadClass(PICKER_FILTER_FRAGMENT_CLASS)
+            val sourceField = findFieldInHierarchy(cls, "mOpenSource")
+                ?: error("BasicFragment.mOpenSource not found")
+            val onCreate = cls.getDeclaredMethod("onCreate", android.os.Bundle::class.java)
+            module.hook(onCreate)
+                .setId("appvault_picker_filter_source")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    runCatching {
+                        val value = sourceField.getInt(chain.getThisObject())
+                        if (value in 1..3) pickerOpenSource = value
+                    }.onFailure { L.e("event=appvault_picker_filter_source_failed", it) }
+                    result
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=PickerFilterFragment#onCreate")
+        }.onFailure { L.e("event=appvault_picker_filter_source_hook_failed", it) }
+
+        // 更换小部件：openSource!=1 时目标是桌面，换之前把 span 还原成宿主原始值。
+        runCatching {
+            val fields = spanFields ?: error("ItemInfo span fields unavailable")
+            val cls = cl.loadClass(PICKER_FILTER_FRAGMENT_CLASS)
+            val replace = cls.declaredMethods.firstOrNull {
+                it.name == "onCardReplaceBtnClick" && it.parameterCount == 1
+            } ?: error("PickerFilterFragment.onCardReplaceBtnClick not found")
+            module.hook(replace)
+                .setId("appvault_replace_widget_scope")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    runCatching {
+                        val source = findFieldInHierarchy(cls, "mOpenSource")
+                            ?.getInt(chain.getThisObject()) ?: -1
+                        val info = chain.getArg(0)
+                        if (HookPrefs.homeOptimizeEnabled() && info != null && source != 1) {
+                            restoreHostSpans(info, fields)
+                        }
+                    }.onFailure { L.e("event=appvault_replace_widget_scope_failed", it) }
+                    chain.proceed()
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=PickerFilterFragment#onCardReplaceBtnClick")
+        }.onFailure { L.e("event=appvault_replace_widget_scope_hook_failed", it) }
+
+        runCatching {
+            val fields = spanFields ?: error("ItemInfo span fields unavailable")
+            val cls = cl.loadClass(PICKER_HOME_ACTIVITY_CLASS)
+            val add = cls.declaredMethods.firstOrNull {
+                it.name == "addWidget" && it.parameterCount == 5 &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType
+            } ?: error("PickerHomeActivity.addWidget(5) not found")
+            module.hook(add)
+                .setId("appvault_add_widget_scope")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    runCatching {
+                        val dest = chain.getArg(1) as? Int
+                        val info = chain.getArg(2)
+                        if (HookPrefs.homeOptimizeEnabled() && info != null) {
+                            when (dest) {
+                                1 -> restoreSpans(info, fields)
+                                2 -> restoreHostSpans(info, fields)
+                            }
+                        }
+                    }.onFailure { L.e("event=appvault_add_widget_scope_failed", it) }
+                    chain.proceed()
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=PickerHomeActivity#addWidget")
+        }.onFailure { L.e("event=appvault_add_widget_scope_hook_failed", it) }
+
+        runCatching {
+            val fields = spanFields ?: error("ItemInfo span fields unavailable")
+            val cls = cl.loadClass(DRAG_HELPER_CLASS)
+            val drag = cls.declaredMethods.firstOrNull {
+                it.name == "d" && it.parameterCount == 6 &&
+                    it.parameterTypes[3].name == ITEM_INFO_CLASS
+            } ?: error("DragHelper.d(6) not found")
+            module.hook(drag)
+                .setId("appvault_drag_widget_scope")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    runCatching {
+                        val dest = chain.getArg(4) as? Int
+                        val info = chain.getArg(3)
+                        if (HookPrefs.homeOptimizeEnabled() && info != null) {
+                            when (dest) {
+                                1 -> restoreSpans(info, fields)
+                                2 -> restoreHostSpans(info, fields)
+                            }
+                        }
+                    }.onFailure { L.e("event=appvault_drag_widget_scope_failed", it) }
+                    chain.proceed()
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=DragHelper#d")
+        }.onFailure { L.e("event=appvault_drag_widget_scope_hook_failed", it) }
+
+        return hooked > 0
     }
 
     private fun applyGridFix(ctx: Context, adapter: Any?, fields: CellFields) {

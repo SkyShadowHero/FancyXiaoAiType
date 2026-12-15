@@ -1,5 +1,6 @@
 package io.github.skyshadowhero.fancypad.ui.utils
 
+import android.content.pm.PackageManager
 import java.util.concurrent.TimeUnit
 
 /** 使用 KernelSU / Magisk 的 Root Shell 批量强制关闭目标应用。 */
@@ -24,6 +25,29 @@ object AppForceStopper {
     /** system_server 不能按普通应用强停；包名也必须经过白名单格式校验。 */
     fun isForceStoppablePackage(value: String): Boolean =
         value !in blockedPackages && packageName.matches(value)
+
+    /**
+     * 把 LSPosed 上报的进程名换算成所属包名。
+     *
+     * 例如 `com.miui.securitycore.remote` 是系统功能组件（com.miui.securitycore）的
+     * 远程进程，并不是独立应用；直接按进程名执行 am force-stop 会失败，也会在
+     * 强制关闭列表里多出一个假应用。优先用 uid 查所属包并按最长前缀匹配。
+     */
+    fun resolveRunningPackage(
+        packageManager: PackageManager,
+        processName: String,
+        uid: Int,
+    ): String? {
+        val candidates = runCatching { packageManager.getPackagesForUid(uid) }.getOrNull()
+            ?: return null
+        return candidates
+            .filter {
+                processName == it ||
+                    processName.startsWith("$it:") ||
+                    processName.startsWith("$it.")
+            }
+            .maxByOrNull { it.length }
+    }
 
     fun forceStop(packages: Collection<String>): Result {
         val targets = packages.asSequence()

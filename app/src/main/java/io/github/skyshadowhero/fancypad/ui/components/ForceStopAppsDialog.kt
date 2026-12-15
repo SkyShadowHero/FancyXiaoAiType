@@ -20,7 +20,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.skyshadowhero.fancypad.ui.ds.Card
 import io.github.skyshadowhero.fancypad.ui.ds.SwitchPreference
-import io.github.skyshadowhero.fancypad.ui.utils.AppCatalog
 import io.github.skyshadowhero.fancypad.ui.utils.InstalledApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,7 +73,18 @@ fun ForceStopAppsDialog(
 
     LaunchedEffect(packages) {
         val labels = withContext(Dispatchers.IO) {
-            AppCatalog.load(context.applicationContext).associate { it.packageName to it.label }
+            val pm = context.applicationContext.packageManager
+            buildMap {
+                // 直接按包名读取系统应用名；桌面、智能助理、系统服务等不一定有
+                // LAUNCHER 入口，统一走 PackageManager 才不会漏。
+                packages.forEach { pkg ->
+                    runCatching {
+                        val info = pm.getApplicationInfo(pkg, 0)
+                        val label = pm.getApplicationLabel(info).toString()
+                        if (label.isNotBlank()) put(pkg, label)
+                    }
+                }
+            }
         }
         apps = forceStopApps(packages, labels)
         val available = apps.mapTo(hashSetOf(), InstalledApp::packageName)
@@ -160,11 +170,11 @@ private fun forceStopApps(
     packages: Set<String>,
     labels: Map<String, String>,
 ): List<InstalledApp> {
-    val knownOrder = knownLabels.keys.withIndex().associate { (index, pkg) -> pkg to index }
+    val knownOrder = primaryOrder.withIndex().associate { (index, pkg) -> pkg to index }
     return packages.map { pkg ->
         InstalledApp(
             packageName = pkg,
-            label = knownLabels[pkg] ?: labels[pkg] ?: pkg,
+            label = labels[pkg] ?: pkg,
         )
     }.sortedWith(
         compareBy<InstalledApp> { knownOrder[it.packageName] ?: Int.MAX_VALUE }
@@ -172,8 +182,8 @@ private fun forceStopApps(
     )
 }
 
-private val knownLabels = linkedMapOf(
-    "com.xiaomi.type" to "超级小爱输入法",
-    "com.android.systemui" to "系统界面",
-    "com.miui.securitycore" to "手机(平板)管家",
+/** 只保留常用目标的应用排序，应用名本身一律从 PackageManager 读取。 */
+private val primaryOrder = listOf(
+    "com.xiaomi.type",
+    "com.android.systemui",
 )
