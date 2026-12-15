@@ -10,11 +10,6 @@ import io.github.skyshadowhero.fancypad.ui.ds.*
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -101,8 +96,9 @@ fun DesktopPage(
                     title = "解锁平板负一屏",
                     summary = "允许桌面从左向右滑出智能助理（改动在桌面进程内存里）",
                 )
-                SwitchPreference(
-                    checked = uiState.homeEntryEnabled,
+                VerticalReveal(visible = uiState.homeUnlockEnabled) {
+                    SwitchPreference(
+                        checked = uiState.homeEntryEnabled,
                     onCheckedChange = { checked ->
                         uiState.homeEntryEnabled = checked
                         uiState.save { editor ->
@@ -157,12 +153,7 @@ fun DesktopPage(
                     title = "适配手机版智能助理布局",
                     summary = "放宽负一屏底部弹层的手机宽度，修复平板上的错位（重启智能助理生效）",
                 )
-                AnimatedVisibility(
-                    visible = uiState.homeOptimizeEnabled,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut(),
-                ) {
-                    Column {
+                    VerticalReveal(visible = uiState.homeOptimizeEnabled) {
                         DpSlider(
                             title = "小部件缩放",
                             summary = "仅影响负一屏；默认 100%，可调小或放大（50%–200%）",
@@ -224,6 +215,11 @@ fun DesktopPage(
                     )
                     Text(
                         "请安装手机版智能助理以获得完整效果；修改后需重启对应应用（用右上角「强制关闭」）。",
+                        style = DsTheme.textStyles.body2,
+                        color = DsTheme.colorScheme.onBackgroundVariant,
+                    )
+                    Text(
+                        "建议开启本页面全部开关，以获得完整效果。",
                         style = DsTheme.textStyles.body2,
                         color = DsTheme.colorScheme.onBackgroundVariant,
                     )

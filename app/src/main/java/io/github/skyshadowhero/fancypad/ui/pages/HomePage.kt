@@ -406,6 +406,9 @@ private fun ScopeHealth.dotColor(): Color = when (this) {
     ScopeHealth.Off -> Color(0xFF9A9AA2)
 }
 
+/** 首页状态卡固定高度：绿/非绿/连接中/有新版本都不改变卡片高度。 */
+private val HomeStatusCardHeight = 186.dp
+
 @Composable
 private fun HomeStatusCard(
     healthy: Boolean,
@@ -467,7 +470,7 @@ private fun HomeStatusCardContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 128.dp)
+                .height(HomeStatusCardHeight)
                 .padding(start = 18.dp, top = 18.dp, bottom = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -496,7 +499,7 @@ private fun HomeStatusCardContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 128.dp)
+                .height(HomeStatusCardHeight)
                 .padding(start = 18.dp, top = 18.dp, bottom = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -526,7 +529,7 @@ private fun HomeStatusCardContent(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 150.dp)
+            .height(HomeStatusCardHeight)
             .padding(18.dp),
         verticalAlignment = Alignment.Top,
     ) {
