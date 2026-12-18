@@ -139,6 +139,9 @@ class XposedEntry : XposedModule() {
     /** 智能助理（负一屏）小部件网格修复。 */
     private val appVaultHooks by lazy { AppVaultHooks(this) }
 
+    /** 系统桌面生命周期：通知 native 库打负一屏补丁。 */
+    private val homeHooks by lazy { HomeHooks(this) }
+
     @Volatile
     private var processName: String? = null
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
@@ -308,6 +311,7 @@ class XposedEntry : XposedModule() {
                     System.loadLibrary("fancypad_home_native")
                     L.i("event=home_native_loaded")
                 }.onFailure { L.e("event=home_native_load_failed", it) }
+                installWithRetry("home_launcher") { homeHooks.install(cl) }
             }
 
             /**
@@ -438,6 +442,7 @@ class XposedEntry : XposedModule() {
         embeddingHooks.resetInstalled()
         captionHooks.resetInstalled()
         appVaultHooks.resetInstalled()
+        homeHooks.resetInstalled()
         retryCounts.clear()
         installForPackage(pkg, cl)
     }
