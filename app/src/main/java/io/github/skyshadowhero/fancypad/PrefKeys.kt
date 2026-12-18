@@ -814,6 +814,16 @@ object PrefKeys {
     const val HOME_STACK_ENABLED = "home_stack_enabled"
     const val HOME_STACK_ENABLED_DEFAULT = false
 
+    /**
+     * 「解锁快捷功能入口」：在负一屏小部件选择器的「推荐」下面补回「快捷功能」
+     * （1x1 快捷卡片）入口（默认关）。
+     *
+     * 宿主的 `PickerNavRepository` 只在折叠屏上往导航栏里加这个入口，
+     * `PickerHomeFragment` 也只在非平板设备上创建对应的内容页。
+     */
+    const val HOME_SHORTCUT_ENTRY_ENABLED = "home_shortcut_entry_enabled"
+    const val HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT = false
+
     /** 「适配手机版智能助理布局」：放宽负一屏底部弹层的手机宽度（默认开）。 */
     const val HOME_ASSISTANT_LAYOUT_FIT = "home_assistant_layout_fit"
     const val HOME_ASSISTANT_LAYOUT_FIT_DEFAULT = true

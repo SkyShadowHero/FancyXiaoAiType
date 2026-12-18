@@ -143,6 +143,17 @@ fun DesktopPage(
                     summary = "允许在负一屏把同类小部件拖到一起堆叠（重启智能助理后生效）",
                 )
                 SwitchPreference(
+                    checked = uiState.homeShortcutEntryEnabled,
+                    onCheckedChange = { checked ->
+                        uiState.homeShortcutEntryEnabled = checked
+                        uiState.save { editor ->
+                            editor.putBoolean(PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED, checked)
+                        }
+                    },
+                    title = "解锁快捷功能小组件",
+                    summary = "在小部件选择器的「推荐」下面加回「快捷功能」入口（1x1 快捷卡片，重启智能助理后生效）",
+                )
+                SwitchPreference(
                     checked = uiState.homeAssistantLayoutFit,
                     onCheckedChange = { checked ->
                         uiState.homeAssistantLayoutFit = checked

@@ -74,10 +74,42 @@ class AppVaultHooks(private val module: XposedInterface) {
             "com.miui.personalassistant.core.view.AssistContentView"
         const val SLIDING_PANE_STATE_MANAGER_CLASS =
             "com.miui.launcher.overlay.server.pane.SlidingPaneStateManager"
+        const val DEVICE_UTIL_CLASS = "com.miui.personalassistant.utils.s"
+        const val PICKER_NAV_FRAGMENT_CLASS =
+            "com.miui.personalassistant.picker.business.list.menu.PickerNavFragment"
+        const val PICKER_NAV_ADAPTER_CLASS =
+            "com.miui.personalassistant.picker.business.list.adapter.PickerNavAdapter"
+        const val PICKER_NAV_VIEW_MODEL_CLASS =
+            "com.miui.personalassistant.picker.business.list.viewmodel.PickerNavViewModel"
+        const val PICKER_NAV_CONTENT_CLASS =
+            "com.miui.personalassistant.picker.business.list.bean.PickerNavContent"
+        const val PICKER_NAV_EXPAND_CONTENT_CLASS =
+            "com.miui.personalassistant.picker.business.list.bean.PickerNavExpandContent"
+        const val PICKER_HOME_FRAGMENT_CLASS =
+            "com.miui.personalassistant.picker.business.home.pages.PickerHomeFragment"
+        const val PICKER_SERVICE_DIRECT_FRAGMENT_CLASS =
+            "com.miui.personalassistant.picker.business.home.pages.PickerHomeServiceDirectFragment"
+        /** 导航栏条目类型：-2=推荐，-4=快捷功能（service direct）。 */
+        const val NAV_ITEM_TYPE_RECOMMEND = -2
+        const val NAV_ITEM_TYPE_SHORTCUT = -4
+        const val SERVICE_DELIVERY_CAPABILITY_CLASS =
+            "com.miui.personalassistant.service.servicedelivery.repository.ServiceDeliveryCapability"
+        const val CARD_LIST_PAGE_REQUEST_CLASS = "s9.b"
+        const val NET_COMMON_PARAMS_CLASS =
+            "com.miui.personalassistant.network.util.a"
+        const val DISPLAY_CARD_MANAGER_CLASS = "z8.b"
+        const val DEFAULT_DISPLAY_TRANSFORMER_CLASS =
+            "com.miui.personalassistant.picker.core.display.transform.DefaultDisplayTransformer"
+        const val QUICK_FUNCTION_CARD_TYPE = 16
+        const val PAGING_SPAN_SIZE_LOOKUP_CLASS =
+            "com.miui.personalassistant.picker.core.page.BasicPagingListFragment\$d"
     }
 
     @Volatile
     private var installed = false
+
+    /** 标记当前线程正在构造「快捷功能」页请求，供网络拦截器替换 terminal。 */
+    private val shortcutPageRequest = ThreadLocal<Boolean>()
 
     private class CellFields(
         val cellWidth: Field,
@@ -324,6 +356,11 @@ class AppVaultHooks(private val module: XposedInterface) {
         //    （只会强制把所有配置改回竖屏）。这里在平板旋转后重算网格、通知内容视图
         //    重新布局，并重新应用滑出进度，避免空白和负一屏整体偏到右侧。
         if (hookPadOrientation(cl)) ok++
+
+        // 9) 「快捷功能」（1x1 快捷卡片）入口：宿主只给折叠屏加导航入口、只给非平板
+        //    创建内容页，平板的小部件选择器里因此完全没有这一项。开关打开时补回来，
+        //    放在「推荐」下面。
+        if (hookShortcutEntry(cl)) ok++
 
         if (ok > 0) installed = true
         L.i("event=appvault_install_done hooks=$ok")
@@ -781,6 +818,432 @@ class AppVaultHooks(private val module: XposedInterface) {
         }.onFailure { L.e("event=appvault_drag_widget_scope_hook_failed", it) }
 
         return hooked > 0
+    }
+
+    /**
+     * 解锁小部件选择器里的「快捷功能」（1x1 快捷卡片）。
+     *
+     * 宿主的两处限制：
+     *
+     * 1. `PickerNavRepository.processData()` 只在 `s.v()`（折叠屏）时往导航栏里
+     *    加一个 `contentType = -4`（`PICKER_NAV_ITEM_TYPE_SERVICE_DIRECT`）的条目；
+     * 2. `PickerHomeFragment.initChildFragments()` 只在 `!s.B()`（非平板）时创建
+     *    `PickerHomeServiceDirectFragment`，平板点进去没有内容页。
+     *
+     * 开关打开且在平板上时：在导航列表的「推荐」（`contentType = -2`）后面补一个
+     * 「快捷功能」条目，并给 `childFragments` 补上对应页面。入口和页面都从宿主的
+     * 资源/类反射构造，宿主升级后方法或字段找不到就静默放弃。
+     */
+    private fun hookShortcutEntry(cl: ClassLoader): Boolean {
+        val padCheck = runCatching {
+            cl.loadClass(DEVICE_UTIL_CLASS).getMethod("B")
+        }.getOrNull()
+        if (padCheck == null) {
+            L.w("event=appvault_shortcut_entry_pad_check_missing")
+            return false
+        }
+        fun isPad(): Boolean =
+            runCatching { padCheck.invoke(null) as? Boolean ?: false }.getOrDefault(false)
+
+        var hooked = 0
+
+        // 1) 导航栏「推荐」下面的「快捷功能」条目
+        runCatching {
+            val cls = cl.loadClass(PICKER_NAV_FRAGMENT_CLASS)
+            val onDataLoad = cls.declaredMethods.firstOrNull {
+                it.name == "onDataLoadStatusChanged" && it.parameterCount == 1
+            } ?: error("PickerNavFragment.onDataLoadStatusChanged not found")
+            val vmField = findFieldInHierarchy(cls, "mViewModel")
+                ?: error("BasicMVVMFragment.mViewModel not found")
+            val vmCls = cl.loadClass(PICKER_NAV_VIEW_MODEL_CLASS)
+            val getList = vmCls.getMethod("getMItemList")
+            val contentCls = cl.loadClass(PICKER_NAV_CONTENT_CLASS)
+            val expandCls = cl.loadClass(PICKER_NAV_EXPAND_CONTENT_CLASS)
+            val contentCtor = contentCls.getConstructor(
+                String::class.java,
+                Int::class.javaPrimitiveType!!,
+                String::class.java,
+                expandCls,
+                Int::class.javaPrimitiveType!!,
+            )
+            val expandCtor = expandCls.getConstructor(
+                String::class.java,
+                String::class.java,
+                String::class.java,
+                String::class.java,
+                String::class.java,
+                java.lang.Long::class.java,
+                android.graphics.drawable.Drawable::class.java,
+            )
+            val getContentType = contentCls.getMethod("getContentType")
+
+            module.hook(onDataLoad)
+                .setId("appvault_shortcut_entry")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    runCatching {
+                        if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
+                            injectShortcutNavItem(
+                                chain.getThisObject(),
+                                vmField,
+                                getList,
+                                getContentType,
+                                contentCtor,
+                                expandCtor,
+                            )
+                        }
+                    }.onFailure { L.e("event=appvault_shortcut_entry_failed", it) }
+                    chain.proceed()
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=PickerNavFragment")
+        }.onFailure { L.e("event=appvault_shortcut_entry_hook_failed", it) }
+
+        // 2) 平板补建「快捷功能」内容页
+        runCatching {
+            val cls = cl.loadClass(PICKER_HOME_FRAGMENT_CLASS)
+            val initChildFragments = cls.declaredMethods.firstOrNull {
+                it.name == "initChildFragments" && it.parameterCount == 0
+            } ?: error("PickerHomeFragment.initChildFragments not found")
+            val childField = findFieldInHierarchy(cls, "childFragments")
+                ?: error("PickerHomeFragment.childFragments not found")
+            val directCls = cl.loadClass(PICKER_SERVICE_DIRECT_FRAGMENT_CLASS)
+            val directCtor = directCls.getDeclaredConstructor()
+
+            module.hook(initChildFragments)
+                .setId("appvault_shortcut_page")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    runCatching {
+                        if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
+                            appendShortcutPage(chain.getThisObject(), childField, directCtor)
+                        }
+                    }.onFailure { L.e("event=appvault_shortcut_page_failed", it) }
+                    result
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=PickerHomeFragment")
+        }.onFailure { L.e("event=appvault_shortcut_page_hook_failed", it) }
+
+        // 3) 「快捷功能」条目复用宿主「推荐」条目的布局，自带
+        //    `pa_layout_picker_nav_recommend_margin_top`（14dp）上边距；它排在
+        //    「推荐」下面时这段边距会把两者撑开。绑定 -4 条目时清成 0。
+        runCatching {
+            val cls = cl.loadClass(PICKER_NAV_ADAPTER_CLASS)
+            val onBind = cls.declaredMethods.firstOrNull {
+                it.name == "onBindViewHolder" && it.parameterCount == 2
+            } ?: error("PickerNavAdapter.onBindViewHolder not found")
+
+            module.hook(onBind)
+                .setId("appvault_shortcut_entry_gap")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    runCatching {
+                        if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
+                            clearShortcutNavItemMargin(chain.getArgs()[0])
+                        }
+                    }.onFailure { L.e("event=appvault_shortcut_entry_gap_failed", it) }
+                    chain.proceed()
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=PickerNavAdapter")
+        }.onFailure { L.e("event=appvault_shortcut_entry_gap_hook_failed", it) }
+
+        // 4) 平板放开「服务直达」能力：宿主认为平板不支持服务直达，参数里的
+        //    `supportIntentService` 恒为 false，服务端不会下发快捷卡片。
+        runCatching {
+            val cls = cl.loadClass(SERVICE_DELIVERY_CAPABILITY_CLASS)
+            val isSupport = cls.declaredMethods.firstOrNull {
+                it.name == "isSupportServiceDelivery" && it.parameterCount == 0
+            } ?: error("ServiceDeliveryCapability.isSupportServiceDelivery not found")
+
+            module.hook(isSupport)
+                .setId("appvault_shortcut_service_delivery")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    if (HookPrefs.homeShortcutEntryEnabled() && isPad()) true else chain.proceed()
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=ServiceDeliveryCapability")
+        }.onFailure { L.e("event=appvault_shortcut_service_delivery_hook_failed", it) }
+
+        // 5) 「快捷功能」页请求标记 + terminal 改写。
+        //    服务端对 pageType=16 的请求在 terminal=pad 时返回 api=1001 system error；
+        //    同一请求以 phone/fold 身份即可正常返回快捷功能卡片。仅对该页请求生效。
+        runCatching {
+            val cls = cl.loadClass(CARD_LIST_PAGE_REQUEST_CLASS)
+            val onCreateParams = cls.declaredMethods.firstOrNull {
+                it.name == "onCreateParams" && it.parameterCount == 0
+            } ?: error("$CARD_LIST_PAGE_REQUEST_CLASS.onCreateParams not found")
+            val execute = cls.declaredMethods.firstOrNull {
+                it.name != "onCreateParams" && it.parameterCount == 0 &&
+                    it.returnType.name.endsWith("ResponseWrapper")
+            } ?: error("$CARD_LIST_PAGE_REQUEST_CLASS.execute not found")
+            module.hook(execute)
+                .setId("appvault_shortcut_request_scope")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    try {
+                        chain.proceed()
+                    } finally {
+                        shortcutPageRequest.remove()
+                    }
+                }
+            module.hook(onCreateParams)
+                .setId("appvault_shortcut_page_request")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    runCatching {
+                        if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
+                            val info = result.javaClass.getField("info").get(result)
+                            if (info != null) {
+                                val pageType = info.javaClass.getField("pageType").getInt(info)
+                                val pageUuid = info.javaClass.getField("pageUuid").get(info) as? String
+                                if (pageType == 16 || pageUuid?.startsWith("instant_tab_page") == true) {
+                                    shortcutPageRequest.set(true)
+                                    val support = result.javaClass
+                                        .getField("supportIntentService").get(result)
+                                    L.i(
+                                        "event=appvault_shortcut_request pageType=$pageType " +
+                                            "pageUuid=$pageUuid supportIntentService=$support",
+                                    )
+                                }
+                            }
+                        }
+                    }.onFailure { L.e("event=appvault_shortcut_request_failed", it) }
+                    result
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=PickerCardListPageRequest")
+        }.onFailure { L.e("event=appvault_shortcut_page_request_hook_failed", it) }
+
+        runCatching {
+            val cls = cl.loadClass(NET_COMMON_PARAMS_CLASS)
+            val buildEnv = cls.declaredMethods.firstOrNull {
+                it.name == "a" && Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 2 &&
+                    it.parameterTypes[0] == Context::class.java &&
+                    it.parameterTypes[1] == String::class.java
+            } ?: error("$NET_COMMON_PARAMS_CLASS.a(Context, String) not found")
+            module.hook(buildEnv)
+                .setId("appvault_shortcut_env_signal")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    try {
+                        runCatching {
+                            if (HookPrefs.homeShortcutEntryEnabled() && isPad() &&
+                                shortcutPageRequest.get() == true
+                            ) {
+                                val json = result as? org.json.JSONObject
+                                val oldTerminal = json?.optString("terminal")
+                                if (json != null && oldTerminal != "phone") {
+                                    json.put("terminal", "phone")
+                                }
+                                L.i(
+                                    "event=appvault_shortcut_env " +
+                                        "oldTerminal=$oldTerminal newTerminal=phone",
+                                )
+                            }
+                        }.onFailure { L.e("event=appvault_shortcut_env_failed", it) }
+                    } finally {
+                        shortcutPageRequest.remove()
+                    }
+                    result
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=CommonParamsUtil")
+        }.onFailure { L.e("event=appvault_shortcut_env_hook_failed", it) }
+
+        // 6) 平板端快捷功能卡片转换：宿主在平板上走 GridDisplayTransformer，
+        //    它要求卡片带 gridId，而服务端 pageType=16 的卡片是手机端分组格式
+        //    （无 gridId），会被整批丢弃为 displayCount=0。这里把 cardType=16 的
+        //    列表改交给 DefaultDisplayTransformer 分组（4 个一组），再走
+        //    QuickFunctionCardConverter → cardType=38。
+        runCatching {
+            val cls = cl.loadClass(DISPLAY_CARD_MANAGER_CLASS)
+            val transform = cls.declaredMethods.firstOrNull {
+                it.name == "b" && Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 2 &&
+                    List::class.java.isAssignableFrom(it.parameterTypes[0]) &&
+                    it.parameterTypes[1] == Boolean::class.javaPrimitiveType
+            } ?: error("$DISPLAY_CARD_MANAGER_CLASS.b(List, boolean) not found")
+            val transformerCls = cl.loadClass(DEFAULT_DISPLAY_TRANSFORMER_CLASS)
+
+            module.hook(transform)
+                .setId("appvault_shortcut_transform")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    var handled: Any? = null
+                    if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
+                        runCatching {
+                            val list = chain.getArg(0) as? List<*>
+                            val quickOnly = !list.isNullOrEmpty() && list.all {
+                                it != null && runCatching {
+                                    it.javaClass.getMethod("getCardType")
+                                        .invoke(it) == QUICK_FUNCTION_CARD_TYPE
+                                }.getOrDefault(false)
+                            }
+                            if (quickOnly) {
+                                val cache = chain.getArg(1) as? Boolean ?: false
+                                val transformer = transformerCls.getDeclaredConstructor().newInstance()
+                                transformerCls.getField("a").setBoolean(transformer, cache)
+                                val transformed = transformerCls
+                                    .getMethod("a", List::class.java)
+                                    .invoke(transformer, list)
+                                if (transformed != null) {
+                                    L.i("event=appvault_shortcut_transform cards=${list.size}")
+                                    handled = transformed
+                                }
+                            }
+                        }.onFailure { L.e("event=appvault_shortcut_transform_failed", it) }
+                    }
+                    handled ?: chain.proceed()
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=DisplayCardConverterManager")
+        }.onFailure { L.e("event=appvault_shortcut_transform_hook_failed", it) }
+
+        // 7) 平板横屏的 GridLayoutManager 是 2 列，但「快捷功能」页的卡片
+        //    是手机端单列分组（cardType=16 → 38、1002 分组标题），必须占满整行，
+        //    否则标题和 4 个快捷入口会被拆到左右两列里交错显示。
+        runCatching {
+            val cls = cl.loadClass(PAGING_SPAN_SIZE_LOOKUP_CLASS)
+            val getSpan = cls.declaredMethods.firstOrNull {
+                it.name == "c" && it.parameterCount == 1 &&
+                    it.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                    it.returnType == Int::class.javaPrimitiveType
+            } ?: error("$PAGING_SPAN_SIZE_LOOKUP_CLASS.c(int) not found")
+            val fragmentField = cls.declaredFields.firstOrNull {
+                it.type.name == PICKER_HOME_FRAGMENT_CLASS
+            } ?: cls.declaredFields.firstOrNull {
+                it.type.name == "com.miui.personalassistant.picker.core.page.BasicPagingListFragment"
+            } ?: error("$PAGING_SPAN_SIZE_LOOKUP_CLASS fragment field not found")
+
+            module.hook(getSpan)
+                .setId("appvault_shortcut_span")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
+                        val owner = runCatching {
+                            fragmentField.get(chain.getThisObject())
+                        }.getOrNull()
+                        if (owner != null && owner.javaClass.name == PICKER_SERVICE_DIRECT_FRAGMENT_CLASS) {
+                            return@intercept 2
+                        }
+                    }
+                    chain.proceed()
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=PagingSpanSizeLookup")
+        }.onFailure { L.e("event=appvault_shortcut_span_hook_failed", it) }
+
+        return hooked > 0
+    }
+
+    /** 去掉「快捷功能」条目的 14dp 上边距，让它和「推荐」贴在一起。 */
+    private fun clearShortcutNavItemMargin(holder: Any?) {
+        if (holder == null) return
+        val type = runCatching {
+            holder.javaClass.getMethod("getItemViewType").invoke(holder) as? Int
+        }.getOrNull() ?: return
+        if (type != NAV_ITEM_TYPE_SHORTCUT) return
+        val itemView = runCatching {
+            holder.javaClass.getField("itemView").get(holder) as? android.view.View
+        }.getOrNull() ?: return
+        val lp = itemView.layoutParams as? android.view.ViewGroup.MarginLayoutParams ?: return
+        if (lp.topMargin == 0) return
+        lp.topMargin = 0
+        itemView.layoutParams = lp
+    }
+
+    /** 「快捷功能」条目的标题（宿主资源 `pa_shortcut_widget_label`，取不到就退回中文）。 */
+    @Volatile
+    private var shortcutEntryTitle: String? = null
+
+    private fun resolveShortcutTitle(fragment: Any): String {
+        shortcutEntryTitle?.let { return it }
+        val ctx = runCatching {
+            fragment.javaClass.getMethod("getContext").invoke(fragment) as? Context
+        }.getOrNull()
+        val res = ctx?.resources
+        val id = res?.getIdentifier("pa_shortcut_widget_label", "string", ASSISTANT_PACKAGE) ?: 0
+        val title = if (id != 0) {
+            runCatching { res!!.getString(id) }.getOrDefault("快捷功能")
+        } else {
+            "快捷功能"
+        }
+        shortcutEntryTitle = title
+        return title
+    }
+
+    private fun injectShortcutNavItem(
+        fragment: Any,
+        vmField: Field,
+        getList: Method,
+        getContentType: Method,
+        contentCtor: java.lang.reflect.Constructor<*>,
+        expandCtor: java.lang.reflect.Constructor<*>,
+    ) {
+        val vm = vmField.get(fragment) ?: return
+        @Suppress("UNCHECKED_CAST")
+        val list = getList.invoke(vm) as? MutableList<Any> ?: return
+        synchronized(list) {
+            val types = list.map { getContentType.invoke(it) as? Int }
+            if (NAV_ITEM_TYPE_SHORTCUT in types) return
+            val recommendIndex = types.indexOf(NAV_ITEM_TYPE_RECOMMEND)
+            if (recommendIndex < 0) return
+            val expand = expandCtor.newInstance(
+                resolveShortcutTitle(fragment),
+                "",
+                "",
+                "",
+                "",
+                -1L,
+                null,
+            )
+            val content = contentCtor.newInstance(
+                "",
+                NAV_ITEM_TYPE_SHORTCUT,
+                "",
+                expand,
+                0,
+            )
+            list.add(recommendIndex + 1, content)
+            L.i("event=appvault_shortcut_entry_added index=${recommendIndex + 1}")
+        }
+    }
+
+    private fun appendShortcutPage(
+        fragment: Any,
+        childField: Field,
+        directCtor: java.lang.reflect.Constructor<*>,
+    ) {
+        @Suppress("UNCHECKED_CAST")
+        val children = childField.get(fragment) as? MutableList<Any> ?: return
+        if (children.any { it.javaClass.name == PICKER_SERVICE_DIRECT_FRAGMENT_CLASS }) return
+        val page = directCtor.newInstance()
+        val args = runCatching {
+            fragment.javaClass.getMethod("getArguments").invoke(fragment) as? android.os.Bundle
+        }.getOrNull()
+        if (args != null) {
+            runCatching {
+                page.javaClass.getMethod("setArguments", android.os.Bundle::class.java)
+                    .invoke(page, args)
+            }
+        }
+        val navigator = runCatching {
+            fragment.javaClass.getMethod("getFragmentNavigator").invoke(fragment)
+        }.getOrNull()
+        if (navigator != null) {
+            page.javaClass.methods.firstOrNull {
+                it.name == "setFragmentNavigator" && it.parameterCount == 1
+            }?.let { runCatching { it.invoke(page, navigator) } }
+        }
+        children.add(page)
+        L.i("event=appvault_shortcut_page_added count=${children.size}")
     }
 
     private fun applyGridFix(ctx: Context, adapter: Any?, fields: CellFields) {

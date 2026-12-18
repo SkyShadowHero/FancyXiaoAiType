@@ -81,6 +81,9 @@ public final class HookPrefs {
     private static volatile boolean homeOptimizeEnabled = PrefKeys.HOME_OPTIMIZE_ENABLED_DEFAULT;
     /** 负一屏小部件堆叠解锁开关（智能助理进程读取）。 */
     private static volatile boolean homeStackEnabled = PrefKeys.HOME_STACK_ENABLED_DEFAULT;
+    /** 负一屏「快捷功能」入口解锁开关（智能助理进程读取）。 */
+    private static volatile boolean homeShortcutEntryEnabled =
+            PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT;
     /** 手机版智能助理布局适配开关（智能助理进程读取）。 */
     private static volatile boolean homeAssistantLayoutFit =
             PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT;
@@ -275,6 +278,12 @@ public final class HookPrefs {
         try {
             homeStackEnabled = p.getBoolean(
                     PrefKeys.HOME_STACK_ENABLED, PrefKeys.HOME_STACK_ENABLED_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            homeShortcutEntryEnabled = p.getBoolean(
+                    PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED,
+                    PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT);
         } catch (Throwable ignored) {
         }
         try {
@@ -647,6 +656,10 @@ public final class HookPrefs {
 
     public static boolean homeStackEnabled() {
         return homeStackEnabled;
+    }
+
+    public static boolean homeShortcutEntryEnabled() {
+        return homeShortcutEntryEnabled;
     }
 
     public static boolean homeAssistantLayoutFit() {

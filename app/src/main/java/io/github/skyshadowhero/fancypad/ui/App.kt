@@ -169,6 +169,8 @@ class AppUiState {
     var homeOptimizeEnabled by mutableStateOf(PrefKeys.HOME_OPTIMIZE_ENABLED_DEFAULT)
     // 负一屏小部件堆叠（智能助理进程里的拖拽堆叠判定）
     var homeStackEnabled by mutableStateOf(PrefKeys.HOME_STACK_ENABLED_DEFAULT)
+    // 负一屏「快捷功能」入口（平板默认没有，放在「推荐」下面）
+    var homeShortcutEntryEnabled by mutableStateOf(PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT)
     // 手机版智能助理在平板上的浮动弹层宽度适配
     var homeAssistantLayoutFit by mutableStateOf(PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT)
 
@@ -624,6 +626,12 @@ private fun loadConfigInto(uiState: AppUiState) {
     uiState.homeStackEnabled = p.runCatching {
         getBoolean(PrefKeys.HOME_STACK_ENABLED, PrefKeys.HOME_STACK_ENABLED_DEFAULT)
     }.getOrDefault(PrefKeys.HOME_STACK_ENABLED_DEFAULT)
+    uiState.homeShortcutEntryEnabled = p.runCatching {
+        getBoolean(
+            PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED,
+            PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT,
+        )
+    }.getOrDefault(PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT)
     uiState.homeAssistantLayoutFit = p.runCatching {
         getBoolean(
             PrefKeys.HOME_ASSISTANT_LAYOUT_FIT,
