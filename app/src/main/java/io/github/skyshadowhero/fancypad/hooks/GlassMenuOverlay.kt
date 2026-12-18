@@ -292,6 +292,7 @@ internal class GlassMenuOverlay(private val hostView: View) {
 
     /** 点了某一项：先收菜单，再执行动作（宿主操作栏的动画不会被菜单挡着）。 */
     internal fun activate(entry: Entry) {
+        L.i("event=glassmenu_activate label=${entry.label}")
         dismiss(notify = false)
         runCatching { entry.onClick() }
     }

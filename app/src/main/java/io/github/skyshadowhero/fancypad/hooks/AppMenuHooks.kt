@@ -13,6 +13,8 @@ import android.os.Looper
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
+import android.database.DataSetObserver
+import android.view.ViewTreeObserver
 import android.widget.ImageView
 import android.widget.ListView
 import android.widget.PopupWindow
@@ -111,10 +113,6 @@ class AppMenuHooks(private val module: XposedInterface) {
     /** 热重载后重新安装用：放掉幂等守卫。 */
     fun resetInstalled() { installed = false }
 
-    /** 菜单生命周期轮询用。必须用主线程 Handler，不能挂在会被 detach 的 View 上。 */
-    private val mainHandler = Handler(Looper.getMainLooper())
-
-
     /**
      * 每个宿主窗口一个柔光玻璃覆盖层。
      *
@@ -128,6 +126,15 @@ class AppMenuHooks(private val module: XposedInterface) {
 
     /** 正在截背景快照、还没弹出来的弹窗：防止重复进入 presentMenu。 */
     private val presentingPopups = WeakHashMap<PopupWindow, Boolean>()
+
+    /** 宿主弹窗 → 覆盖层。宿主弹窗被 dismiss 时事件驱动地收起覆盖层（不再轮询 isShowing）。 */
+    private val popupOverlays = WeakHashMap<PopupWindow, GlassMenuOverlay>()
+
+    /** 正在等菜单行就绪的弹窗（全局布局回调，不再定时重试）。 */
+    private val pendingPresentations = WeakHashMap<PopupWindow, PendingPresentation>()
+
+    /** 宿主弹窗被我们改过之前的窗口 flags，恢复输入时还原。 */
+    private val originalFlags = WeakHashMap<View, Int>()
 
     /** 最近一次鼠标/悬停位置（屏幕坐标）；决定菜单动画从哪个角起手。 */
     @Volatile
@@ -214,6 +221,20 @@ class AppMenuHooks(private val module: XposedInterface) {
                         onShown(popup, anchorView, preHide)
                     }
                     result
+                }
+            ok++
+
+            // 宿主弹窗被应用/系统收掉时（选中、失焦、Activity 退出），同步收起覆盖层。
+            // 以前靠主线程 Handler 每 250ms 轮询 isShowing；现在直接 hook dismiss()，
+            // 既事件驱动，又能拿到真实的收起时机。
+            val dismissMethod = cls.getDeclaredMethod("dismiss")
+            module.hook(dismissMethod)
+                .setId("appmenu_dismiss")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val popup = chain.getThisObject() as? PopupWindow
+                    if (popup != null) onHostPopupDismissed(popup)
+                    chain.proceed()
                 }
             ok++
 
@@ -321,25 +342,112 @@ class AppMenuHooks(private val module: XposedInterface) {
         // 入场动画**不碰**：缩放/pivot 那套会带副作用（实测会被原生窗口动画与后续
         // 布局互相干扰），这里保留宿主/系统自己的出现动画。
 
-        // 改造统一推迟到布局之后（子视图存在、尺寸已知）。
-        // 只挂一次全局布局回调不够：Chromium 的菜单经常在回调之后才把行填进来，
-        // 于是 menuRows 还是 0、菜单保持原生（实测“只有一项的菜单没变成玻璃”）。
-        // 这里改成有上限的轮询，行齐了立刻弹，最多等 ~400ms。
-        var attempts = 0
-        val presenter = object : Runnable {
-            override fun run() {
-                if (!popup.isShowing) return
-                attempts++
-                val listNow = findMenuList(content) ?: list0
-                val ready = runCatching { menuRows(listNow).isNotEmpty() }.getOrDefault(false)
-                if (!ready && attempts < 8) {
-                    content.postDelayed(this, 50L)
-                    return
-                }
-                runCatching { presentMenu(popup, ctx, content, listNow, anchor) }
+        // 改造统一推迟到布局之后（子视图存在、尺寸已知）。只挂 ViewTreeObserver
+        // 的全局布局回调：每次布局后检查一次，行齐了立刻弹；没有行就保持监听，
+        // 等下一次布局（Chromium 的菜单经常在第一次布局之后才把行填进来）。
+        // 不用定时轮询，弹窗收起时在 onHostPopupDismissed 里把监听摘掉。
+        val pending = PendingPresentation(popup, ctx, content, list0, anchor)
+        synchronized(pendingPresentations) { pendingPresentations[popup] = pending }
+        pending.start()
+    }
+
+    /** 宿主弹窗收起（dismiss hook）：摘掉等待布局的回调，并把覆盖层跟着收掉。 */
+    private fun onHostPopupDismissed(popup: PopupWindow) {
+        synchronized(pendingPresentations) {
+            pendingPresentations.remove(popup)?.cancel()
+        }
+        val overlay = synchronized(popupOverlays) { popupOverlays.remove(popup) }
+        if (overlay != null) {
+            L.i("event=appmenu_host_dismiss_event showing=${popup.isShowing}")
+            overlay.dismiss(notify = false)
+        }
+    }
+
+    /**
+     * 等宿主菜单行就绪：挂全局布局回调 + 一次 post，不做定时重试。
+     * 每次布局完检查；行齐了立刻 [presentMenu] 并摘掉监听，弹窗收起时由
+     * [onHostPopupDismissed] 调 [cancel] 清理，不会泄漏。
+     */
+    private inner class PendingPresentation(
+        private val popup: PopupWindow,
+        private val ctx: Context,
+        private val content: View,
+        private val list0: ListView,
+        private val anchor: View?,
+    ) {
+        private var finished = false
+        private var cancelled = false
+        private var observedAdapter: android.widget.ListAdapter? = null
+        private val vto = content.viewTreeObserver
+        private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { attempt() }
+        private val detachListener = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) { cancel() }
+        }
+        private val dataObserver = object : DataSetObserver() {
+            override fun onChanged() = attempt()
+            override fun onInvalidated() = attempt()
+        }
+
+        fun start() {
+            if (finished || cancelled) return
+            vto.addOnGlobalLayoutListener(layoutListener)
+            content.addOnAttachStateChangeListener(detachListener)
+            attachAdapter(list0)
+            // 已经在布局完成后才调用 show() 的情况：一次 post 即可，不是轮询。
+            content.post { attempt() }
+        }
+
+        private fun attachAdapter(list: ListView) {
+            val adapter = runCatching { list.adapter }.getOrNull() ?: return
+            if (observedAdapter === adapter) return
+            detachAdapter()
+            runCatching { adapter.registerDataSetObserver(dataObserver) }
+            observedAdapter = adapter
+        }
+
+        private fun detachAdapter() {
+            val adapter = observedAdapter ?: return
+            observedAdapter = null
+            runCatching { adapter.unregisterDataSetObserver(dataObserver) }
+        }
+
+        private fun attempt() {
+            if (finished || cancelled) return
+            if (!popup.isShowing) {
+                cancel()
+                return
+            }
+            val listNow = findMenuList(content) ?: list0
+            attachAdapter(listNow)
+            val rows = runCatching { menuRows(listNow) }.getOrDefault(emptyList())
+            val labels = rows.map { rowLabel(it) }
+            if (rows.isEmpty() || labels.all { it.isBlank() }) {
+                // 还没填行：保持宿主透明，继续等下一次布局（不轮询）。
+                return
+            }
+            finished = true
+            detach()
+            synchronized(pendingPresentations) {
+                if (pendingPresentations[popup] === this) pendingPresentations.remove(popup)
+            }
+            runCatching { presentMenu(popup, ctx, content, listNow, anchor) }
+        }
+
+        fun cancel() {
+            if (cancelled) return
+            cancelled = true
+            detach()
+            synchronized(pendingPresentations) {
+                if (pendingPresentations[popup] === this) pendingPresentations.remove(popup)
             }
         }
-        content.post(presenter)
+
+        private fun detach() {
+            runCatching { vto.removeOnGlobalLayoutListener(layoutListener) }
+            runCatching { content.removeOnAttachStateChangeListener(detachListener) }
+            detachAdapter()
+        }
     }
 
     // ------------------------------------------------------------------ 改造
@@ -637,7 +745,9 @@ class AppMenuHooks(private val module: XposedInterface) {
             previous = glassOverlays[root]
             GlassMenuOverlay(root).also { glassOverlays[root] = it }
         }
-        previous?.let { old -> root.postDelayed({ old.destroy() }, 600L) }
+        // 让位给新覆盖层：旧覆盖层自己跑完淡出后销毁（事件驱动的 260ms 收尾），
+        // 不用 600ms 的 postDelayed 猜时间。
+        previous?.dismiss(notify = false)
         val opened = overlay.open(
             bounds = bounds,
             list = entries,
@@ -656,8 +766,21 @@ class AppMenuHooks(private val module: XposedInterface) {
             return
         }
         synchronized(presentedPopups) { presentedPopups[popup] = true }
+        synchronized(popupOverlays) { popupOverlays[popup] = overlay }
+        // 兜底：弹窗窗口被直接摘除（没有走 dismiss()）时也能事件驱动地收起覆盖层。
+        hostDecor?.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                val current = synchronized(popupOverlays) {
+                    if (popupOverlays[popup] === overlay) popupOverlays.remove(popup) else null
+                }
+                if (current != null) {
+                    L.i("event=appmenu_host_detached")
+                    current.dismiss(notify = false)
+                }
+            }
+        })
         diag(content, "glass rows=$rows bounds=$bounds snapshot=${snapshot != null}")
-        watchHostPopup(popup, overlay)
     }
 
     /** 把宿主弹窗的窗口输入/焦点打开或关掉（PopupWindow 的 setFocusable 在 show 后不生效）。 */
@@ -668,32 +791,28 @@ class AppMenuHooks(private val module: XposedInterface) {
             val lp = decor.layoutParams as? android.view.WindowManager.LayoutParams ?: return
             val mask = android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            lp.flags = if (enabled) lp.flags and mask.inv() else lp.flags or mask
+            if (enabled) {
+                val original = synchronized(originalFlags) { originalFlags.remove(decor) }
+                lp.flags = if (original != null) {
+                    original
+                } else {
+                    lp.flags and mask.inv()
+                }
+            } else {
+                synchronized(originalFlags) {
+                    if (!originalFlags.containsKey(decor)) originalFlags[decor] = lp.flags
+                }
+                // ★ 必须同时清掉 FLAG_WATCH_OUTSIDE_TOUCH：长按弹出的菜单在手指抬起时，
+                //   系统会把窗口外的触摸作为 ACTION_OUTSIDE 发给带这个 flag 的窗口
+                //   （即使它已经 FLAG_NOT_TOUCHABLE）。PopupDecorView.onTouchEvent 收到
+                //   ACTION_OUTSIDE 就 dismiss() —— 表现就是长按菜单刚出来、一松手就消失。
+                lp.flags = (lp.flags or mask) and
+                    android.view.WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv()
+            }
             val wm = content.context.getSystemService(Context.WINDOW_SERVICE)
                 as? android.view.WindowManager
             wm?.updateViewLayout(decor, lp)
         }
-    }
-
-    /** 宿主弹窗被应用自己收掉时（选中、失焦、Activity 退出），覆盖层跟着收。 */
-    private fun watchHostPopup(popup: PopupWindow, overlay: GlassMenuOverlay) {
-        // ★ 用主线程 Handler，不用 content.postDelayed：宿主弹窗一 dismiss，content 就
-        //   detach，挂在它上面的延迟任务不会再执行 —— 覆盖层会永远留在「可触摸」状态。
-        val tick = object : Runnable {
-            override fun run() {
-                if (overlay.opening) {
-                    mainHandler.postDelayed(this, 100L)
-                    return
-                }
-                if (!overlay.showing) return
-                if (!popup.isShowing) {
-                    overlay.dismiss(notify = false)
-                    return
-                }
-                mainHandler.postDelayed(this, 250L)
-            }
-        }
-        mainHandler.postDelayed(tick, 120L)
     }
 
     /** 执行宿主菜单项：优先走 ListView 的 item click（框架/Chromium 都靠它），再退回 View 点击。 */
