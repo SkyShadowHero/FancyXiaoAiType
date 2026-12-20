@@ -6,10 +6,10 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-const val REPOSITORY_URL = "https://github.com/SkyShadowHero/FancyXiaoAiType"
+const val REPOSITORY_URL = "https://github.com/Xposed-Modules-Repo/io.github.skyshadowhero.fancypad"
 const val RELEASES_URL = "$REPOSITORY_URL/releases"
 private const val LATEST_RELEASE_API =
-    "https://api.github.com/repos/SkyShadowHero/FancyXiaoAiType/releases/latest"
+    "https://api.github.com/repos/Xposed-Modules-Repo/io.github.skyshadowhero.fancypad/releases/latest"
 
 data class ReleaseInfo(
     val tag: String,
@@ -60,7 +60,11 @@ object UpdateRepository {
     }
 }
 
-/** 支持 `Pad-1.1.5`、`v1.2.0-beta.1` 等标签的 SemVer 比较。 */
+/**
+ * SemVer 比较。会跳过标签里的非版本前缀，因此以下格式都能正确解析：
+ * - LSPosed 仓库规范 `10030-1.3.0`（versionCode-versionName，取 `1.3.0`）
+ * - 旧标签 `Pad-1.2.9`、`v1.2.0-beta.1`
+ */
 data class SemanticVersion(
     val major: Int,
     val minor: Int,
