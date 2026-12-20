@@ -186,7 +186,7 @@ class AppUiState {
     var fileMgrHover by mutableStateOf(PrefKeys.FILEMGR_SUB_DEFAULT)
     var fileMgrMenuIcons by mutableStateOf(PrefKeys.FILEMGR_MENU_ICONS_DEFAULT)
 
-    // ---- 截图带壳（作用域 com.miui.screenshot，默认关闭）----
+    // ---- 带壳截图（作用域 com.miui.screenshot，默认关闭）----
     var screenshotShellEnabled by mutableStateOf(PrefKeys.SCREENSHOT_SHELL_ENABLED_DEFAULT)
     var screenshotShellColor by mutableIntStateOf(PrefKeys.SCREENSHOT_SHELL_COLOR_DEFAULT)
 
@@ -652,7 +652,7 @@ private fun loadConfigInto(uiState: AppUiState) {
         getBoolean(PrefKeys.FILEMGR_ENABLED, PrefKeys.FILEMGR_ENABLED_DEFAULT)
     }.getOrDefault(PrefKeys.FILEMGR_ENABLED_DEFAULT)
 
-    // ---- 截图带壳（默认关）----
+    // ---- 带壳截图（默认关）----
     uiState.screenshotShellEnabled = p.runCatching {
         getBoolean(
             PrefKeys.SCREENSHOT_SHELL_ENABLED,

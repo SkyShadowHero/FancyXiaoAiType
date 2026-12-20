@@ -79,6 +79,6 @@ internal object AppIcons {
     /** 拖动手柄（排序条里长按拖动换位）。 */
     val DrawerListHandle: ImageVector = MiuixIcons.Symbol.DrawerListHandle.toImageVector()
 
-    /** 截图带壳域。 */
+    /** 带壳截图域。 */
     val ScreenCapture: ImageVector = MiuixIcons.Symbol.ScreenCapture.toImageVector()
 }

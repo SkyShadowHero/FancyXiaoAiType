@@ -145,7 +145,7 @@ class XposedEntry : XposedModule() {
     /** 系统桌面生命周期：通知 native 库打负一屏补丁。 */
     private val homeHooks by lazy { HomeHooks(this) }
 
-    /** 截图带壳（com.miui.screenshot）：给平板补壳素材、放开机型与方向判定。 */
+    /** 带壳截图（com.miui.screenshot）：给平板补壳素材、放开机型与方向判定。 */
     private val screenshotHooks by lazy { ScreenshotHooks(this) }
 
     @Volatile

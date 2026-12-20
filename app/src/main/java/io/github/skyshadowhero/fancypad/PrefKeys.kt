@@ -841,18 +841,18 @@ object PrefKeys {
     const val HOME_WIDGET_ZOOM_MAX = 200f
 
     // ==================================================================
-    // 截图带壳（作用域 com.miui.screenshot）
+    // 带壳截图（作用域 com.miui.screenshot）
     //
     // 截图编辑页「带壳」按 Build.DEVICE 查一张硬编码的机型表（都是手机），
     // 平板（uke）查不到 → 按钮不出现。这里补一套平板壳素材并绕开机型判定。
     // ==================================================================
 
-    /** 截图带壳总开关（默认关）。 */
+    /** 带壳截图总开关（默认关）。 */
     const val SCREENSHOT_SHELL_ENABLED = "screenshot_shell_enabled"
     const val SCREENSHOT_SHELL_ENABLED_DEFAULT = false
 
     /**
-     * 截图带壳的后盖颜色（ARGB int）。默认白色，用 Miuix 取色器自己选。
+     * 带壳截图的后盖颜色（ARGB int）。默认白色，用 Miuix 取色器自己选。
      *
      * 壳素材本身是黑版（黑色玻璃 + 亮灰外缘/按键）；hook 拷贝素材时按这个颜色
      * 把「非黑」的像素（外缘线、按键）重新上色 —— 后盖色就是选出来的颜色。

@@ -27,11 +27,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
+import android.os.Build
 import io.github.skyshadowhero.fancypad.PrefKeys
+import io.github.skyshadowhero.fancypad.hooks.ScreenshotDevices
 import kotlinx.coroutines.delay
 
 /**
- * 「截图带壳」页：给平板补上截图编辑页的「带壳」。
+ * 「带壳截图」页：给平板补上截图编辑页的「带壳」。
  *
  * 截图编辑页的带壳功能按 `Build.DEVICE` 查机型表选素材，平板（uke）查不到 → 按钮不显示。
  * 打开这个开关后，模块在「截图（com.miui.screenshot）」进程里：
@@ -49,6 +51,10 @@ fun ScreenshotShellPage(
     padding: PaddingValues,
     scaffoldPadding: PaddingValues,
 ) {
+    val device = Build.DEVICE
+    val supported = ScreenshotDevices.isSupported(device)
+    val modelName = ScreenshotDevices.displayName(device)
+
     LazyColumn(
         modifier = Modifier.padding(padding),
         contentPadding = PaddingValues(
@@ -59,26 +65,36 @@ fun ScreenshotShellPage(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { SmallTitle("截图带壳") }
+        item { SmallTitle("带壳截图") }
         item {
             Card {
                 SwitchPreference(
-                    checked = uiState.screenshotShellEnabled,
+                    checked = supported && uiState.screenshotShellEnabled,
                     onCheckedChange = { checked ->
+                        if (!supported) return@SwitchPreference
                         uiState.screenshotShellEnabled = checked
                         uiState.save { e ->
                             e.putBoolean(PrefKeys.SCREENSHOT_SHELL_ENABLED, checked)
                         }
                     },
+                    enabled = supported,
                     title = "启用带壳截图",
-                    summary = "给平板补一套壳素材，截图编辑里出现「带壳」按钮",
+                    summary = if (supported) {
+                        "当前设备：${modelName ?: device}（$device）。给平板补一套壳素材，截图编辑里出现「带壳」按钮"
+                    } else {
+                        "当前设备（$device）未适配，仅支持小米平板 5 / 6 / 7 / 8 / 9 系列与红米 Pad 系列"
+                    },
                 )
             }
         }
+        val revealOptions = supported && uiState.screenshotShellEnabled
         item {
-            SmallTitle("后盖颜色")
+            VerticalReveal(visible = revealOptions) {
+                SmallTitle("后盖颜色")
+            }
         }
         item {
+            VerticalReveal(visible = revealOptions) {
             Card {
                 Column(modifier = Modifier.padding(DsDimens.insideMargin)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -123,11 +139,13 @@ fun ScreenshotShellPage(
                     }
                 }
             }
+            }
         }
         item {
             Card {
                 Text(
-                    text = "在截图预览 → 编辑页里点「带壳」即可给截图套上小米平板 7 的边框。" +
+                    text = "在截图预览 → 编辑页里点「带壳」即可给截图套上当前平板（${modelName ?: device}）的边框，" +
+                        "旁边的「旋转壳」按钮可以切 180° 正反方向。" +
                         "需要把「截图」（com.miui.screenshot）加入 LSPosed 作用域，并强停截图应用让它重新注入。",
                     style = DsTheme.textStyles.footnote1,
                     color = DsTheme.colorScheme.onBackgroundVariant,

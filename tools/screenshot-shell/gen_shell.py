@@ -1,30 +1,33 @@
 #!/usr/bin/env python3
 """生成截图「带壳」用的壳素材（shell.png / shell.json / shell.svg）。
 
-对象：小米平板 7（Xiaomi Pad 7，代号 uke）。全部数值来自官方参数与系统实测：
+支持设备：小米平板 5 / 6 / 7 / 8 / 9 全系（含 Pro、S Pro、Max、Ultra）。
+设备代号（Build.DEVICE）→ 壳几何分组见 DEVICES / GROUPS。
 
-  机身      长度 251.22 mm，宽度 173.42 mm，厚度 6.18 mm（官网参数页）
-  屏幕      11.2 英寸 3:2，3200 × 2136 px
-  屏幕圆角  48 px（系统 WindowManager 的 RoundedCorners：radius=48，
-            center=Point(48,48)…Point(3152,48)）
-  机身圆角  内圆角 + 边框（同心，四边与四角黑边等宽）→ 150 px
+== 几何来源 ==
+每个分组的屏幕分辨率、屏幕尺寸（英寸）、机身长宽（mm）来自官方参数页
+（mi.com/global/product/*/specs 与国行参数页 / 太平洋产品库）。
 
-推导：
-  px/mm = hypot(3200, 2136) / (11.2 × 25.4) = 13.5243
-  横屏 content 3200 × 2136
-    左右边框 = (251.22 − 3200/13.5243) / 2 × 13.5243 = 98.8 → 99 px
-    上下边框 = (173.42 − 2136/13.5243) / 2 × 13.5243 = 104.7 → 105 px
-  竖屏 content 2136 × 3200（左右 / 上下互换）
+横屏 content = 屏幕分辨率，竖屏 content = 横竖互换。
+边框 px 的算法与小米平板 7（uke）一致：
+  ppm = hypot(W, H) / (inch × 25.4)                # 每毫米像素数
+  物理边框 = (机身长 − 屏宽mm) / 2 × ppm
+  实际边框 = 物理边框 × 校准系数（uke 实测：横 0.8705、竖 0.8978）
+uke 组算出来正好是 86 / 94 px（用户验收过的数值），其余分组按同一比例缩放。
 
-摄像头（前摄）画在横屏的上边框正中：深色玻璃 + 外圈亮环 + 斜向高光；
-音量键 / 电源键画在横屏上边框靠左（金属渐变凸条，参照小米官方手机壳素材的画法）。
-竖屏不画前摄与按键：旋转方向不确定，画哪条边都可能是错的。
+圆角、前摄半径、按键凸出量、按键长度/位置都按 ppm 相对 uke 等比缩放
+（uke：屏内圆角 48px、外圆角 124px、前摄半径 21px、按键凸出 10px、
+  电源键长 172px、音量键长 258px、电源键距机身上边 262px、音量键距机身左边 344px）。
+
+摄像头（前摄）画在横屏上边框正中；电源键画在左边（短边）靠上，音量键画在上边（长边）靠左。
+竖屏不画前摄与按键（旋转方向不确定）。
 
 输出目录结构（多设备；目录名 = 设备代号 Build.DEVICE）：
-  out/uke/land/{shell.png, shell.json, shell.svg}
-  out/uke/port/{shell.png, shell.json, shell.svg}
+  out/<device>/BK/{land,port}/{shell.png, shell.json, shell.svg}
 
-shell.json 字段名与 ShellInfoBean 一致（宽度字段就叫 "with"，是 AOSP 那边的拼写）。
+shell.json 字段名与 ShellInfoBean 一致（宽度字段就叫 "with"）。
+额外附带 camX / camY / camR（前摄保护圆，App 上色时保证前摄不变色）；
+Gson 解析 ShellInfoBean 时会忽略多余字段。
 """
 
 import json
@@ -34,46 +37,119 @@ import sys
 
 from PIL import Image, ImageDraw
 
-DEVICE = "uke"
+# ---- 校准基准：小米平板 7（uke）的实测/验收值 ----
+UKE = {
+    "res": (3200, 2136), "inch": 11.2, "len": 251.22, "wid": 173.42,
+    "margin_h": 86, "margin_v": 94,
+    "r_inner": 48, "r_outer": 124,
+    "cam_r": 21, "pad": 10,
+    "pwr_len": 172, "vol_len": 258,
+    "pwr_y0": 262, "vol_x0": 344,
+    "edge_w": 6,
+}
+UKE_PPM = math.hypot(*UKE["res"]) / (UKE["inch"] * 25.4)
+_UKE_PHYS_H = (UKE["len"] - UKE["res"][0] / UKE_PPM) / 2 * UKE_PPM
+_UKE_PHYS_V = (UKE["wid"] - UKE["res"][1] / UKE_PPM) / 2 * UKE_PPM
+KH = UKE["margin_h"] / _UKE_PHYS_H
+KV = UKE["margin_v"] / _UKE_PHYS_V
 
-# ---- 设备参数（小米平板 7 / uke，官网参数页） ----
-BODY_LEN_MM = 251.22   # 长度（横屏的左右方向）
-BODY_WID_MM = 173.42   # 宽度（横屏的上下方向）
-SCREEN_INCH = 11.2
-CONTENT = {
-    "land": (3200, 2136),
-    "port": (2136, 3200),
+# ---- 壳几何分组（res = 横屏屏幕分辨率；inch 屏幕对角线；len/wid 机身长/宽 mm） ----
+GROUPS = {
+    "pad5":      {"res": (2560, 1600), "inch": 11.0, "len": 254.69, "wid": 166.25},
+    "pad5pro":   {"res": (2560, 1600), "inch": 11.0, "len": 254.86, "wid": 166.25},
+    "pad5pro12": {"res": (2560, 1600), "inch": 12.4, "len": 284.96, "wid": 185.23},
+    "pad6":      {"res": (2880, 1800), "inch": 11.0, "len": 253.95, "wid": 165.18},
+    "pad6max":   {"res": (2880, 1800), "inch": 14.0, "len": 318.58, "wid": 206.1},
+    "pad6s":     {"res": (3048, 2032), "inch": 12.4, "len": 278.7,  "wid": 191.58},
+    "pad7":      {"res": (3200, 2136), "inch": 11.2, "len": 251.22, "wid": 173.42},
+    "pad7ultra": {"res": (3200, 2136), "inch": 14.0, "len": 305.82, "wid": 207.47, "notch": True},
+    "pad7s":     {"res": (3200, 2136), "inch": 12.5, "len": 279.14, "wid": 191.96},
+    "pad9promax":{"res": (3408, 2272), "inch": 13.3, "len": 296.2,  "wid": 203.08},
+    # ---- Redmi 平板 ----
+    "redmipad":     {"res": (2000, 1200), "inch": 10.61, "len": 250.38, "wid": 157.98},
+    "redmipadse":   {"res": (1920, 1200), "inch": 11.0,  "len": 255.53, "wid": 167.08},
+    "redmipadse87": {"res": (1340, 800),  "inch": 8.7,   "len": 211.58, "wid": 125.48},
+    "redmipadpro":  {"res": (2560, 1600), "inch": 12.1,  "len": 280.0,  "wid": 181.85},
+    "redmipad2":    {"res": (2560, 1600), "inch": 11.0,  "len": 254.58, "wid": 166.04},
+    "redmipad2se97":{"res": (2048, 1280), "inch": 9.7,   "len": 226.51, "wid": 147.97},
+    "redmipad2pro": {"res": (2560, 1600), "inch": 12.1,  "len": 279.80, "wid": 181.65},
+    "redmikpad":    {"res": (3008, 1880), "inch": 8.8,   "len": 205.13, "wid": 132.03},
+    "redmikpad2":   {"res": (3008, 1880), "inch": 8.8,   "len": 204.98, "wid": 133.73},
 }
 
-# 每毫米像素数（用屏幕对角线标定）
-_PPM = math.hypot(*CONTENT["land"]) / (SCREEN_INCH * 25.4)
+# 设备代号（Build.DEVICE）→ (分组, 显示名)
+DEVICES = {
+    "nabu":     ("pad5",       "小米平板 5"),
+    "elish":    ("pad5pro",    "小米平板 5 Pro"),
+    "enuma":    ("pad5pro",    "小米平板 5 Pro 5G"),
+    "dagu":     ("pad5pro12",  "小米平板 5 Pro 12.4"),
+    "pipa":     ("pad6",       "小米平板 6"),
+    "liuqin":   ("pad6",       "小米平板 6 Pro"),
+    "yudi":     ("pad6max",    "小米平板 6 Max 14"),
+    "sheng":    ("pad6s",      "小米平板 6S Pro 12.4"),
+    "uke":      ("pad7",       "小米平板 7"),
+    "muyu":     ("pad7",       "小米平板 7 Pro"),
+    "jinghu":   ("pad7ultra",  "小米平板 7 Ultra"),
+    "violin":   ("pad7s",      "小米平板 7S Pro 12.5"),
+    "yupei":    ("pad7",       "小米平板 8 / 9"),
+    "piano":    ("pad7",       "小米平板 8 Pro"),
+    "shuntian": ("pad7s",      "小米平板 9 Pro"),
+    "yingtian": ("pad9promax", "小米平板 9 Pro Max"),
+    # ---- Redmi 平板 ----
+    "yunluo": ("redmipad",      "红米 Pad"),
+    "xun":    ("redmipadse",    "红米 Pad SE"),
+    "flare":  ("redmipadse87",  "红米 Pad SE 8.7"),
+    "spark":  ("redmipadse87",  "红米 Pad SE 8.7 4G"),
+    "dizi":   ("redmipadpro",   "红米 Pad Pro"),
+    "ruan":   ("redmipadpro",   "红米 Pad Pro 5G"),
+    "taiko":  ("redmipad2",     "红米 Pad 2"),
+    "koto":   ("redmipad2",     "红米 Pad 2 4G"),
+    "guitar": ("redmipad2se97", "红米 Pad 2 9.7 / 2 SE"),
+    "erhu":   ("redmipad2se97", "红米 Pad 2 9.7 4G / 2 SE 4G"),
+    "flute":  ("redmipad2pro",  "红米 Pad 2 Pro"),
+    "organ":  ("redmipad2pro",  "红米 Pad 2 Pro 5G"),
+    "turner": ("redmikpad",     "红米 K Pad"),
+    "yili":   ("redmikpad2",    "红米 K Pad 2"),
+}
 
-# 边框宽度（px）：以官方横屏产品图实测为准（设备 437x300px ↔ 251.22x173.42mm）：
-#   左右边框 11px → 11/437×3398 = 86 px（≈6.3mm）
-#   上下边框 12px → 12/300×2346 = 94 px（≈6.9mm）
-# 物理差算出来的是 99/105，比官方图宽 —— 官方图里屏幕显示区更贴近边缘，
-# 以官方图（用户看到的实机观感）为准。
-MARGIN_LAND_H = 86   # 左右
-MARGIN_LAND_V = 94   # 上下
 
-# 圆角：内 = 系统 RoundedCorners 实测；
-# 外 = 从官方产品图量出来的比值换算：官方图（横屏 437x300）圆角 ~16px
-#      → 16/437 × 3398 ≈ 124 px（同心圆角：内 = 外 − 边框宽度）
-RADIUS_INNER = 48
-RADIUS_OUTER = 124
+def geom(group):
+    """按分组参数推导壳的全部像素参数（uke 组与验收值完全一致）。"""
+    if group == "pad7":
+        g = dict(UKE)
+        g["cw"], g["ch"] = UKE["res"]
+        g["ppm"] = UKE_PPM
+        g["key_r"] = 3.2
+        g["notch"] = False
+        return g
+    s = GROUPS[group]
+    cw, ch = s["res"]
+    ppm = math.hypot(cw, ch) / (s["inch"] * 25.4)
+    scale = ppm / UKE_PPM
+    phys_h = (s["len"] - cw / ppm) / 2 * ppm
+    phys_v = (s["wid"] - ch / ppm) / 2 * ppm
+    return {
+        "cw": cw, "ch": ch, "ppm": ppm,
+        "margin_h": round(phys_h * KH), "margin_v": round(phys_v * KV),
+        "r_inner": round(UKE["r_inner"] * scale),
+        "r_outer": round(UKE["r_outer"] * scale),
+        "cam_r": round(UKE["cam_r"] * scale),
+        "pad": max(7, round(UKE["pad"] * scale)),
+        "pwr_len": round(UKE["pwr_len"] * scale),
+        "vol_len": round(UKE["vol_len"] * scale),
+        "pwr_y0": round(UKE["pwr_y0"] * scale),
+        "vol_x0": round(UKE["vol_x0"] * scale),
+        "edge_w": max(4, round(UKE["edge_w"] * scale)),
+        "key_r": max(2.4, 3.2 * scale),
+        "notch": s.get("notch", False),
+    }
+
 
 PANEL_TOP = (16, 17, 19)
 PANEL_BOTTOM = (11, 12, 13)
 
 # 官方图实测：黑版正面=整片纯黑玻璃 (13,14,14)，没有宽的金属环带；
 # 只有最外缘一圈极细的轮廓线，以及侧边按键露出来的一点亮条。
-RIM_W = 0
-EDGE_W = 2                      # 外缘轮廓线宽（px）
-# 中框 / 按键渐变见下方 PALETTES（按 --color 选择）
-
-# 后盖配色：小米平板 7 三种官方颜色（黑色 / 青杉绿 / 天际蓝）。
-# 金属中框的颜色随配色变；面板都是黑玻璃。数值取自官方产品图的观感估色，
-# 生成时用 --color 选择；默认 black。
 PALETTES = {
     "black": {
         # 官方图（黑版）实测：正面整片 (13,14,14)；电源键亮灰 (185,188,193)、
@@ -143,6 +219,7 @@ PALETTES = {
     },
 }
 
+
 COLOR_KEYS = {
     "BK": "black",   # 黑色
     "LG": "green",   # 青杉绿
@@ -150,30 +227,6 @@ COLOR_KEYS = {
 }
 COLOR = os.environ.get("SHELL_COLOR", "BK")
 COLOR_NAME = COLOR_KEYS[COLOR]
-
-CAMERA_R = 21          # 前摄孔半径（px，≈3.1mm 直径）
-CAMERA_RING = (98, 98, 102)
-
-# 按键（横屏，位置按用户真机确认）：
-#   电源键 —— 左边（短边）靠上
-#   音量键 —— 上边（长边）靠左
-# 按键是侧面的凸起，正面视角下只在机身**外侧**露一条边（官方图里伸出机身 1~3px）。
-# 所以画布要在左边/上边各外扩 KEY_PROTRUDE，按键画在外扩出来的那条里，
-# 不能压到后盖金属色外缘线上。
-KEY_PROTRUDE = 10   # 按键伸出机身的量（px）
-# 长度占比（官方图实测：电源 15/300 设备高、音量 67/300）
-# 位置按用户手绘标注（截图 1756×1387 上量得）：
-#   音量键（上边靠左）：x 10.6% → 18.7%，占宽 8.1%
-#   电源键（左边靠上）：y 8.4% → 15.7%，占高 7.3%
-# 按用户手绘标注量：电量键 y 250..420（图 2334 高，含 10px pad）；
-# 音量键 x 360..625（图 3382 宽，含 10px pad）
-# 按用户手绘标注（u1644，3382×2334）重新量：
-#   电源键（左边）：y 笔画中心线 248..419 → 248..420，长 172
-#   音量键（上边）：x 笔画 358..619，用户要求右边再收一点 → 354..612，长 258
-KEY_PWR_LEN_FRAC = 172 / 2324   # 0.0740
-KEY_VOL_LEN_FRAC = 258 / 3372   # 0.0765
-KEY_PWR_Y_FRAC = (272 - 10) / 2324   # 0.1127（用户两次要求再低一点）
-KEY_VOL_X_FRAC = (354 - 10) / 3372   # 0.1020
 
 SUPERSAMPLE = 3
 
@@ -184,8 +237,6 @@ KEY_DARK_STOPS = _PAL["metal_dark"]
 RIM_LINE = _PAL["rim_line"]
 EDGE_LINE = _PAL["edge_line"]
 EDGE_HALO = _PAL["edge_halo"]
-# 官方图 1~2px → 我们 3372 宽要 ×7.7 → 约 12px；7 嫌粗、4 嫌细 → 6px
-EDGE_W = 6
 CAMERA_RING = _PAL["cam_ring"]
 
 
@@ -364,55 +415,200 @@ def draw_camera(img, cx, cy, r):
             px[X, Y] = (int(round(nr)), int(round(ng)), int(round(nb)), dst[3])
 
 
-def make_shell(landscape: bool):
-    cw, ch = CONTENT["land" if landscape else "port"]
-    if landscape:
-        ml = mr = MARGIN_LAND_H
-        mt = mb = MARGIN_LAND_V
-    else:
-        ml = mr = MARGIN_LAND_V
-        mt = mb = MARGIN_LAND_H
+
+# 小米平板 7 Ultra 刘海宽度剖面：按小米商城官图逐行实测（t=0 刘海顶部、1 底部；值 = 该行宽/顶宽）
+NOTCH_PROFILE = [
+    (0.0000, 1.0000), (0.0231, 0.9969), (0.0809, 0.9694), (0.1387, 0.9589),
+    (0.1965, 0.9502), (0.2543, 0.9462), (0.3121, 0.9426), (0.3700, 0.9367),
+    (0.4278, 0.9291), (0.4856, 0.9226), (0.5434, 0.9184), (0.6012, 0.9127),
+    (0.6590, 0.8991), (0.7168, 0.8886), (0.7746, 0.8715), (0.8324, 0.8551),
+    (0.8902, 0.8231), (0.9480, 0.7834), (1.0000, 0.7720),
+]
+
+
+def _build_notch_table(n=2048):
+    """单调三次 Hermite（Fritsch–Carlson）插值 + 两端切线为 0（顶部与边框平滑并入、
+    底部圆滑收平），保证整条轮廓 C1 连续、无折角、无过冲。"""
+    P = NOTCH_PROFILE
+    m = len(P)
+    ts = [p[0] for p in P]
+    fs = [p[1] for p in P]
+    d = [(fs[i + 1] - fs[i]) / (ts[i + 1] - ts[i]) for i in range(m - 1)]
+    tang = [0.0] * m
+    tang[0] = 0.0
+    tang[-1] = 0.0
+    for i in range(1, m - 1):
+        if d[i - 1] * d[i] <= 0:
+            tang[i] = 0.0
+        else:
+            w1 = 2 * (ts[i + 1] - ts[i]) + (ts[i] - ts[i - 1])
+            w2 = (ts[i + 1] - ts[i]) + 2 * (ts[i] - ts[i - 1])
+            tang[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+    # 限制切线幅度，保证单调
+    for i in range(m - 1):
+        if d[i] == 0:
+            tang[i] = tang[i + 1] = 0.0
+        else:
+            a_ = tang[i] / d[i]
+            b_ = tang[i + 1] / d[i]
+            h_ = (a_ * a_ + b_ * b_) ** 0.5
+            if h_ > 3.0:
+                tau = 3.0 / h_
+                tang[i] = tau * a_ * d[i]
+                tang[i + 1] = tau * b_ * d[i]
+
+    def eval_at(t):
+        if t <= ts[0]:
+            return fs[0]
+        if t >= ts[-1]:
+            return fs[-1]
+        for i in range(m - 1):
+            if t <= ts[i + 1]:
+                h = ts[i + 1] - ts[i]
+                u = (t - ts[i]) / h
+                u2, u3 = u * u, u * u * u
+                h00 = 2 * u3 - 3 * u2 + 1
+                h10 = u3 - 2 * u2 + u
+                h01 = -2 * u3 + 3 * u2
+                h11 = u3 - u2
+                return (h00 * fs[i] + h10 * h * tang[i] +
+                        h01 * fs[i + 1] + h11 * h * tang[i + 1])
+        return fs[-1]
+
+    return [eval_at(i / n) for i in range(n + 1)]
+
+
+_NOTCH_TABLE = _build_notch_table()
+
+
+def _notch_width_frac(t):
+    """平滑后的宽度占比：t = 0 顶部、1 底部。"""
+    if t <= 0:
+        return _NOTCH_TABLE[0]
+    if t >= 1:
+        return _NOTCH_TABLE[-1]
+    n = len(_NOTCH_TABLE) - 1
+    x = t * n
+    i = int(x)
+    f = x - i
+    return _NOTCH_TABLE[i] * (1 - f) + _NOTCH_TABLE[i + 1] * f
+
+
+def draw_notch_shape(img, cx, top_y, w_top, h, r=None, w_bot_ratio=None):
+    """刘海屏（小米平板 7 Ultra）：上宽下窄、圆滑过渡的梯形刘海。
+
+    尺寸/形状按小米商城官图实测（剖面表 NOTCH_PROFILE + 单调三次 Hermite 插值，
+    两端切线为 0：顶部与上边框平滑并入、底部圆滑收平）。
+    用独立 8× 超采样绘制轮廓再缩回，边缘抗锯齿干净。
+    顶部与上边框融为一体（多画 4px 压进边框，避免接缝）。
+    """
+    SS = 8
+    pad = 6
+    patch_w = int(w_top) + pad * 2
+    patch_h = int(h) + pad * 2 + 4
+    pw, ph = patch_w * SS, patch_h * SS
+    cxm = patch_w / 2.0
+    yt = pad - 4          # 顶部（含压进上边框的 4px）
+    left, right = [], []
+    steps = int(h * SS * 3)
+    for i in range(steps + 1):
+        t = i / steps
+        fy = yt + h * t
+        half = w_top / 2.0 * _notch_width_frac(t)
+        left.append(((cxm - half) * SS, fy * SS))
+        right.append(((cxm + half) * SS, fy * SS))
+    mask = Image.new("L", (pw, ph), 0)
+    ImageDraw.Draw(mask).polygon(right + left[::-1], fill=255)
+    patch = Image.new("RGBA", (pw, ph), (15, 16, 18, 0))
+    patch.putalpha(mask)
+    patch = patch.resize((patch_w, patch_h), Image.LANCZOS)
+    img.alpha_composite(patch, (int(round(cx - patch_w / 2)), int(round(top_y - pad))))
+
+
+def draw_sensor(img, cx, cy, r, glint=False):
+    """刘海里的传感器/副摄：深色实心小圆 + 极细亮边（亮度全部 <30，不参与上色）。"""
+    S = SUPERSAMPLE
+    d = int(r * 2 + 6)
+    patch = Image.new("RGBA", (d * S, d * S), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(patch)
+    c = d * S / 2.0
+    R = r * S
+    dr.ellipse([c - R, c - R, c + R, c + R], fill=(7, 8, 10, 255),
+               outline=(20, 22, 27, 255), width=max(1, int(R * 0.14)))
+    dr.ellipse([c - R * 0.50, c - R * 0.50, c + R * 0.50, c + R * 0.50], fill=(4, 5, 7, 255))
+    if glint:
+        hr = max(1.0, R * 0.15)
+        dr.ellipse([c - R * 0.35 - hr, c - R * 0.38 - hr,
+                    c - R * 0.35 + hr, c - R * 0.38 + hr], fill=(26, 28, 34, 255))
+    patch = patch.resize((d, d), Image.LANCZOS)
+    img.alpha_composite(patch, (int(round(cx - d / 2)), int(round(cy - d / 2))))
+
+
+def make_shell(landscape: bool, g):
+    cw, ch = g["cw"], g["ch"]
+    if not landscape:
+        cw, ch = ch, cw
+    ml = mr = g["margin_h"] if landscape else g["margin_v"]
+    mt = mb = g["margin_v"] if landscape else g["margin_h"]
+    edge_w = g["edge_w"]
 
     # 横屏画按键 → 左边/上边各外扩一条放按键（不覆盖机身外缘线）
-    pad = KEY_PROTRUDE if landscape else 0
+    pad = g["pad"] if landscape else 0
     ox = oy = pad
 
     w = cw + ml + mr + pad
     h = ch + mt + mb + pad
 
     S = SUPERSAMPLE
-    # 1) 机身：整片黑玻璃（官方图实测 (13,14,14)，无宽金属环带）
+    # 1) 机身：整片黑玻璃
     panel = vgrad((w - ox) * S, (h - oy) * S, [(0.0, PANEL_TOP), (1.0, PANEL_BOTTOM)])
     mask = Image.new("L", ((w - ox) * S, (h - oy) * S), 0)
     ImageDraw.Draw(mask).rounded_rectangle(
-        [0, 0, (w - ox) * S - 1, (h - oy) * S - 1], radius=RADIUS_OUTER * S, fill=255)
+        [0, 0, (w - ox) * S - 1, (h - oy) * S - 1], radius=g["r_outer"] * S, fill=255)
     img = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
     img.paste(panel, (ox * S, oy * S), mask)
 
     d = ImageDraw.Draw(img)
-    # 2) 外缘一圈后盖金属色细线（官方图实测：1~2px 的 (101,102,107)）
+    # 2) 外缘一圈细线
     d.rounded_rectangle(
         [ox * S, oy * S, (ox + w - ox) * S - 1, (oy + h - oy) * S - 1],
-        radius=RADIUS_OUTER * S, outline=EDGE_LINE + (255,), width=EDGE_W * S)
+        radius=g["r_outer"] * S, outline=EDGE_LINE + (255,), width=edge_w * S)
 
     # 3) 挖出屏幕（完全透明）
     d.rounded_rectangle(
         [(ox + ml) * S, (oy + mt) * S, (ox + ml + cw) * S - 1, (oy + mt + ch) * S - 1],
-        radius=RADIUS_INNER * S, fill=(0, 0, 0, 0))
+        radius=g["r_inner"] * S, fill=(0, 0, 0, 0))
 
     out = img.resize((w, h), Image.LANCZOS)
 
-    # 4) 前摄 / 5) 侧面按键：画在降采样后的成图上（逐像素解析抗锯齿，比超采样后缩放更干净）
+    cam_x = cam_y = 0
+    # 4) 前摄 / 5) 侧面按键：画在降采样后的成图上（逐像素解析抗锯齿）
     if landscape:
-        # 前摄在横屏上边框正中
-        draw_camera(out, ox + (w - ox) // 2, oy + mt // 2, CAMERA_R)
-        # 电源键 = 左边短边靠上（竖向）；音量键 = 上边长边靠左（横向），都画在机身外侧的 pad 里
-        pwr_y0 = oy + round((h - oy) * KEY_PWR_Y_FRAC)
-        pwr_len = round((h - oy) * KEY_PWR_LEN_FRAC)
-        draw_metal_key(out, 0, pwr_y0, pad, pwr_y0 + pwr_len, 3.2, True)
-        vol_x0 = ox + round((w - ox) * KEY_VOL_X_FRAC)
-        vol_len = round((w - ox) * KEY_VOL_LEN_FRAC)
-        draw_metal_key(out, vol_x0, 0, vol_x0 + vol_len, pad, 3.2, False)
+        cam_x = ox + (w - ox) // 2
+        cam_y = oy + mt // 2
+        if g.get("notch"):
+            # 刘海屏（小米平板 7 Ultra）：屏幕上边缘中间向下凸出刘海，
+            # 刘海里的前摄用和普通平板完全一样的 draw_camera 绘制 + 3D 人脸传感器小点
+            # 尺寸按小米商城官图实测（截图 866×294 里刘海 125.5×17.1px，
+            # 换算到壳 3200px 宽：顶部宽 509px、深 68px、底宽 436px（0.857）、底角圆角 24px）
+            notch_w = round(g["cw"] * 0.159)                 # 顶部宽 509px
+            notch_h = round(g["ch"] * 0.0318)                # 深 68px
+            draw_notch_shape(out, cam_x, oy + mt, notch_w, notch_h)
+            lens_r = round(notch_w * 0.047)                  # 前摄半径 ≈24px（官图实测）
+            # 前摄镜头水平居中、偏刘海上沿（官图里镜头本体贴着屏幕上沿，上半在边框里）
+            lens_x = ox + (w - ox) // 2
+            lens_y = oy + mt + round(notch_h * 0.16)
+            draw_camera(out, lens_x, lens_y, lens_r)
+            # 镜头两侧的传感器：左边一颗较大（暗），右边一颗小点
+            draw_sensor(out, lens_x - round(notch_w * 0.25), lens_y, round(notch_w * 0.040))
+            draw_sensor(out, lens_x + round(notch_w * 0.287), lens_y, round(notch_w * 0.026), glint=False)
+            cam_x, cam_y, g["cam_r"] = lens_x, lens_y, lens_r
+        else:
+            draw_camera(out, cam_x, cam_y, g["cam_r"])
+        pwr_y0 = oy + g["pwr_y0"]
+        draw_metal_key(out, 0, pwr_y0, pad, pwr_y0 + g["pwr_len"], g["key_r"], True)
+        vol_x0 = ox + g["vol_x0"]
+        draw_metal_key(out, vol_x0, 0, vol_x0 + g["vol_len"], pad, g["key_r"], False)
     meta = {
         "with": cw,
         "height": ch,
@@ -421,6 +617,11 @@ def make_shell(landscape: bool):
         "rightMargin": mr,
         "bottomMargin": mb,
     }
+    if landscape:
+        # 前摄保护圆（App 上色时跳过：保证镜片/反光不变色）；刘海屏给 0 不需要
+        meta["camX"] = cam_x
+        meta["camY"] = cam_y
+        meta["camR"] = g["cam_r"] + 7
     return out, meta
 
 
@@ -435,35 +636,105 @@ def svg_round_rect(w, h, r):
     )
 
 
+def make_preview(shell_img, meta, out_path, scale_to=1800):
+    """审核用预览：壳 + 渐变屏幕内容，缩放到适合查看的尺寸。"""
+    W, H = shell_img.size
+    # 屏幕内容渐变（横屏/竖屏通用，模拟壁纸）
+    bg = Image.new("RGBA", (W, H), (210, 225, 245, 255))
+    gd = ImageDraw.Draw(bg)
+    top = (92, 150, 230, 255)
+    bot = (235, 170, 220, 255)
+    for y in range(meta["topMargin"], meta["topMargin"] + meta["height"]):
+        t = (y - meta["topMargin"]) / max(1, meta["height"] - 1)
+        c = tuple(int(top[i] + (bot[i] - top[i]) * t) for i in range(4))
+        gd.line([meta["leftMargin"], y, meta["leftMargin"] + meta["with"], y], fill=c)
+    bg.alpha_composite(shell_img)
+    if W > scale_to:
+        hh = round(H * scale_to / W)
+        bg = bg.resize((scale_to, hh), Image.LANCZOS)
+    bg.convert("RGB").save(out_path, quality=92)
+
+
 def main():
     out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "out")
     colors = os.environ.get("SHELL_COLORS", "BK").split(",")
-    for c in colors:
-        global _PAL, METAL_STOPS, KEY_STOPS, KEY_DARK_STOPS, RIM_LINE, EDGE_LINE, EDGE_HALO, CAMERA_RING
-        _PAL = PALETTES[COLOR_KEYS[c]]
-        METAL_STOPS = _PAL["metal"]
-        KEY_STOPS = _PAL["key"]
-        KEY_DARK_STOPS = _PAL["metal_dark"]
-        RIM_LINE = _PAL["rim_line"]
-        EDGE_LINE = _PAL["edge_line"]
-        EDGE_HALO = _PAL["edge_halo"]
-        CAMERA_RING = _PAL["cam_ring"]
-        _write_color(out_dir, c)
+    preview_dir = os.environ.get("PREVIEW_DIR")
+    global _PAL, METAL_STOPS, KEY_STOPS, KEY_DARK_STOPS, RIM_LINE, EDGE_LINE, EDGE_HALO, CAMERA_RING
+    _PAL = PALETTES[COLOR_KEYS[colors[0]]]
+    METAL_STOPS = _PAL["metal"]
+    KEY_STOPS = _PAL["key"]
+    KEY_DARK_STOPS = _PAL["metal_dark"]
+    RIM_LINE = _PAL["rim_line"]
+    EDGE_LINE = _PAL["edge_line"]
+    EDGE_HALO = _PAL["edge_halo"]
+    CAMERA_RING = _PAL["cam_ring"]
 
-
-def _write_color(out_dir, c):
-    for landscape in (True, False):
-        name = "land" if landscape else "port"
-        d = os.path.join(out_dir, DEVICE, c, name)
-        os.makedirs(d, exist_ok=True)
-        img, meta = make_shell(landscape)
-        img.save(os.path.join(d, "shell.png"))
-        with open(os.path.join(d, "shell.json"), "w") as f:
-            json.dump(meta, f)
-        with open(os.path.join(d, "shell.svg"), "w") as f:
-            f.write(svg_round_rect(meta["with"], meta["height"], RADIUS_INNER))
-        print(name, img.size, meta)
+    # 同一分组的 PNG 只画一次，再拷给组内所有代号（省时间）
+    cache = {}
+    variants = ("land", "port", "land180", "port180")
+    for dev, (group, label) in DEVICES.items():
+        g = geom(group)
+        if group not in cache:
+            cache[group] = {}
+        if "land" not in cache[group]:
+            cache[group]["land"] = make_shell(True, g)
+        if "port" not in cache[group]:
+            # 竖屏 = 横屏整体顺时针旋转 90°（电源键到上边、音量键到右边、前摄到右边正中），
+            # 保证竖屏也有按键/前摄，且与横屏是同一台机器的旋转关系。
+            land_img, lm = cache[group]["land"]
+            W, H = land_img.size
+            rot = land_img.transpose(Image.ROTATE_270)
+            pm = {
+                "with": lm["height"],
+                "height": lm["with"],
+                "leftMargin": lm["bottomMargin"],
+                "topMargin": lm["leftMargin"],
+                "rightMargin": lm["topMargin"],
+                "bottomMargin": lm["rightMargin"],
+                "camX": H - 1 - lm["camY"],
+                "camY": lm["camX"],
+                "camR": lm["camR"],
+            }
+            cache[group]["port"] = (rot, pm)
+        for base_name in ("land", "port"):
+            rot_name = base_name + "180"
+            if rot_name not in cache[group]:
+                # 180° 旋转壳（给「旋转壳」按钮用：平板可 360° 转，截图方向不能区分正反）
+                bi, bm = cache[group][base_name]
+                Wb, Hb = bi.size
+                r180 = bi.transpose(Image.ROTATE_180)
+                m180 = {
+                    "with": bm["with"],
+                    "height": bm["height"],
+                    "leftMargin": bm["rightMargin"],
+                    "topMargin": bm["bottomMargin"],
+                    "rightMargin": bm["leftMargin"],
+                    "bottomMargin": bm["topMargin"],
+                    "camX": Wb - 1 - bm["camX"],
+                    "camY": Hb - 1 - bm["camY"],
+                    "camR": bm["camR"],
+                }
+                cache[group][rot_name] = (r180, m180)
+        for name in variants:
+            img, meta = cache[group][name]
+            for c in colors:
+                d = os.path.join(out_dir, dev, c, name)
+                os.makedirs(d, exist_ok=True)
+                img.save(os.path.join(d, "shell.png"))
+                with open(os.path.join(d, "shell.json"), "w") as f:
+                    json.dump(meta, f)
+                with open(os.path.join(d, "shell.svg"), "w") as f:
+                    f.write(svg_round_rect(meta["with"], meta["height"], g["r_inner"]))
+            if preview_dir and colors[0] == "BK":
+                pv = os.path.join(preview_dir, "previews")
+                raw = os.path.join(preview_dir, "raw")
+                os.makedirs(pv, exist_ok=True)
+                os.makedirs(raw, exist_ok=True)
+                if name in ("land", "port") and not os.path.exists(os.path.join(pv, f"{dev}_{name}.jpg")):
+                    make_preview(img, meta, os.path.join(pv, f"{dev}_{name}.jpg"))
+                img.save(os.path.join(raw, f"{dev}_{name}.png"))
+        print(f"{dev:9s} {group:10s} {label} land={cache[group]['land'][0].size} meta={cache[group]['land'][1]}")
 
 
 if __name__ == "__main__":

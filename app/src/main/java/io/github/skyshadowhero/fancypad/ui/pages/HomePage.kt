@@ -1,5 +1,6 @@
 package io.github.skyshadowhero.fancypad.ui.pages
 
+import io.github.skyshadowhero.fancypad.hooks.ScreenshotDevices
 import io.github.skyshadowhero.fancypad.ui.*
 import io.github.skyshadowhero.fancypad.ui.components.*
 import io.github.skyshadowhero.fancypad.ui.navigation.*
@@ -389,6 +390,9 @@ private fun AppScope.health(
     targets: List<io.github.libxposed.service.HookedTarget>,
 ): ScopeHealth {
     if (!inScope(scopePackages)) return ScopeHealth.Missing
+    if (this == AppScope.Screenshot && !ScreenshotDevices.isSupported(android.os.Build.DEVICE)) {
+        return ScopeHealth.Missing
+    }
     if (!enabledIn(uiState)) return ScopeHealth.Off
     if (staleCount(targets) > 0) return ScopeHealth.Stale
     val active = targets.count {
@@ -663,7 +667,8 @@ internal fun AppScope.enabledIn(s: AppUiState): Boolean = when (this) {
 
     AppScope.Desktop -> s.homeUnlockEnabled
 
-    AppScope.Screenshot -> s.screenshotShellEnabled
+    AppScope.Screenshot -> s.screenshotShellEnabled &&
+        ScreenshotDevices.isSupported(android.os.Build.DEVICE)
 
 }
 
