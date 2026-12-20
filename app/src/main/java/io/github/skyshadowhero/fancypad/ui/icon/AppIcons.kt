@@ -18,6 +18,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.icon.symbol.ListView
 import top.yukonga.miuix.kmp.icon.symbol.PhoneIcon
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.ScreenCapture
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.icon.symbol.Stylus
 import top.yukonga.miuix.kmp.icon.symbol.TopNavigation
@@ -77,4 +78,7 @@ internal object AppIcons {
 
     /** 拖动手柄（排序条里长按拖动换位）。 */
     val DrawerListHandle: ImageVector = MiuixIcons.Symbol.DrawerListHandle.toImageVector()
+
+    /** 截图带壳域。 */
+    val ScreenCapture: ImageVector = MiuixIcons.Symbol.ScreenCapture.toImageVector()
 }

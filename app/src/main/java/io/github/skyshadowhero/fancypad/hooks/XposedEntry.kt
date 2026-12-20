@@ -43,6 +43,9 @@ class XposedEntry : XposedModule() {
         /** 小米文件管理器：键鼠适配域（见 [FileManagerHooks]）。 */
         const val FILE_MANAGER_PACKAGE = "com.android.fileexplorer"
 
+        /** 截图工具：带壳截图域（见 [ScreenshotHooks]）。 */
+        const val SCREENSHOT_PACKAGE = "com.miui.screenshot"
+
         /** 系统桌面：Flutter AOT，负一屏改动由 native 库完成。 */
         const val HOME_PACKAGE = "com.miui.home"
 
@@ -141,6 +144,9 @@ class XposedEntry : XposedModule() {
 
     /** 系统桌面生命周期：通知 native 库打负一屏补丁。 */
     private val homeHooks by lazy { HomeHooks(this) }
+
+    /** 截图带壳（com.miui.screenshot）：给平板补壳素材、放开机型与方向判定。 */
+    private val screenshotHooks by lazy { ScreenshotHooks(this) }
 
     @Volatile
     private var processName: String? = null
@@ -300,6 +306,13 @@ class XposedEntry : XposedModule() {
                 installWithRetry("filemgr") { fileManagerHooks.install(cl) }
             }
 
+            /** 截图工具：带壳截图（给平板补壳素材，见 [ScreenshotHooks]）。 */
+            SCREENSHOT_PACKAGE -> {
+                L.i("event=package_ready package=$pkg process=$processName")
+                HookPrefs.bind(this)
+                installWithRetry("screenshot_shell") { screenshotHooks.install(cl) }
+            }
+
             /**
              * 系统桌面是 Flutter AOT：桌面的逻辑都在 libapp.so。模块仍会被 LSPosed 注入
              * 到它的 Java 进程里，这里只负责把 native 库真正加载起来（native_init.list
@@ -443,6 +456,7 @@ class XposedEntry : XposedModule() {
         captionHooks.resetInstalled()
         appVaultHooks.resetInstalled()
         homeHooks.resetInstalled()
+        screenshotHooks.resetInstalled()
         retryCounts.clear()
         installForPackage(pkg, cl)
     }

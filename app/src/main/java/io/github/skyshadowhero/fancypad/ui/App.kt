@@ -186,6 +186,10 @@ class AppUiState {
     var fileMgrHover by mutableStateOf(PrefKeys.FILEMGR_SUB_DEFAULT)
     var fileMgrMenuIcons by mutableStateOf(PrefKeys.FILEMGR_MENU_ICONS_DEFAULT)
 
+    // ---- 截图带壳（作用域 com.miui.screenshot，默认关闭）----
+    var screenshotShellEnabled by mutableStateOf(PrefKeys.SCREENSHOT_SHELL_ENABLED_DEFAULT)
+    var screenshotShellColor by mutableIntStateOf(PrefKeys.SCREENSHOT_SHELL_COLOR_DEFAULT)
+
     // ---- 随手写（触控笔手写，作用域 com.xiaomi.type）----
     // 「随手写」= AOSP Android 14+ 的触控笔手写：笔直接在输入框上写字、笔迹转文字上屏，
     // 跟输入法里那个「手写键盘」不是一件事。小爱缺这条线的原因很具体：它的
@@ -647,6 +651,17 @@ private fun loadConfigInto(uiState: AppUiState) {
     uiState.fileMgrEnabled = p.runCatching {
         getBoolean(PrefKeys.FILEMGR_ENABLED, PrefKeys.FILEMGR_ENABLED_DEFAULT)
     }.getOrDefault(PrefKeys.FILEMGR_ENABLED_DEFAULT)
+
+    // ---- 截图带壳（默认关）----
+    uiState.screenshotShellEnabled = p.runCatching {
+        getBoolean(
+            PrefKeys.SCREENSHOT_SHELL_ENABLED,
+            PrefKeys.SCREENSHOT_SHELL_ENABLED_DEFAULT,
+        )
+    }.getOrDefault(PrefKeys.SCREENSHOT_SHELL_ENABLED_DEFAULT)
+    uiState.screenshotShellColor = p.runCatching {
+        getInt(PrefKeys.SCREENSHOT_SHELL_COLOR, PrefKeys.SCREENSHOT_SHELL_COLOR_DEFAULT)
+    }.getOrDefault(PrefKeys.SCREENSHOT_SHELL_COLOR_DEFAULT)
     val knownMenuKeys = PrefKeys.FILEMGR_MENU_ALL_KEYS
     uiState.fileMgrMenuItems = p.runCatching {
         getString(PrefKeys.FILEMGR_MENU_ITEMS, PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT)

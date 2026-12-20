@@ -87,6 +87,9 @@ data object RouteFileManager : NavKey
 /** 文件管理器 · 「右键菜单内容」三级页。 */
 data object RouteFileManagerMenu : NavKey
 
+/** 截图带壳（单页域，作用域 com.miui.screenshot）。 */
+data object RouteScreenshotShell : NavKey
+
     /** 致谢（开源库与素材） */
     data object RouteCredits : NavKey
 
@@ -195,6 +198,15 @@ enum class AppScope(
         icon = AppIcons.Phone,
     ),
 
+    /** 截图带壳（com.miui.screenshot）：给平板补壳素材，让带壳按钮出现。 */
+    Screenshot(
+        label = "截图带壳",
+        pkg = "com.miui.screenshot",
+        pages = listOf(RouteScreenshotShell),
+        requiredScope = listOf("com.miui.screenshot"),
+        icon = AppIcons.ScreenCapture,
+    ),
+
     ;
 
     /** 缺哪些作用域包（空 = 齐了）。[present] 来自 LSPosed 的当前作用域。 */
@@ -233,6 +245,7 @@ fun NavKey.title(): String = when (this) {
     RouteAppMenu -> "右键菜单"
     RouteFileManager -> "文件管理器"
     RouteFileManagerMenu -> "右键菜单内容"
+    RouteScreenshotShell -> "截图带壳"
     RouteCredits -> "致谢"
     is RouteDomain -> scope.label
     else -> ""
@@ -252,6 +265,7 @@ fun NavKey.icon(): ImageVector = when (this) {
     RouteCaptionNewWindowApps -> AppIcons.List
     RouteAppMenu -> AppIcons.List
     RouteFileManager -> AppIcons.List
+    RouteScreenshotShell -> AppIcons.Import
     RouteCredits -> AppIcons.Info
     else -> AppIcons.Info
 }

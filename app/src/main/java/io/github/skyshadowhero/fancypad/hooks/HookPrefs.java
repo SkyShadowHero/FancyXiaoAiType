@@ -77,6 +77,11 @@ public final class HookPrefs {
     private static volatile String appMenuApps = "";
     /** 文件管理器（com.android.fileexplorer）键鼠适配总开关。 */
     private static volatile boolean fileManagerEnabled = PrefKeys.FILEMGR_ENABLED_DEFAULT;
+    /** 截图带壳（com.miui.screenshot）总开关。 */
+    private static volatile boolean screenshotShellEnabled =
+            PrefKeys.SCREENSHOT_SHELL_ENABLED_DEFAULT;
+    /** 截图带壳的后盖颜色（ARGB）。 */
+    private static volatile int screenshotShellColor = PrefKeys.SCREENSHOT_SHELL_COLOR_DEFAULT;
     /** 平板端负一屏优化总开关（系统桌面与智能助理共用）。 */
     private static volatile boolean homeOptimizeEnabled = PrefKeys.HOME_OPTIMIZE_ENABLED_DEFAULT;
     /** 负一屏小部件堆叠解锁开关（智能助理进程读取）。 */
@@ -268,6 +273,18 @@ public final class HookPrefs {
         try {
             fileManagerEnabled = p.getBoolean(
                     PrefKeys.FILEMGR_ENABLED, PrefKeys.FILEMGR_ENABLED_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            screenshotShellEnabled = p.getBoolean(
+                    PrefKeys.SCREENSHOT_SHELL_ENABLED,
+                    PrefKeys.SCREENSHOT_SHELL_ENABLED_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            screenshotShellColor = p.getInt(
+                    PrefKeys.SCREENSHOT_SHELL_COLOR,
+                    PrefKeys.SCREENSHOT_SHELL_COLOR_DEFAULT);
         } catch (Throwable ignored) {
         }
         try {
@@ -646,6 +663,16 @@ public final class HookPrefs {
 
     public static boolean fileManagerEnabled() {
         return fileManagerEnabled;
+    }
+
+    /** 截图带壳总开关。 */
+    public static boolean screenshotShellEnabled() {
+        return screenshotShellEnabled;
+    }
+
+    /** 截图带壳的后盖颜色（ARGB）。 */
+    public static int screenshotShellColor() {
+        return screenshotShellColor;
     }
 
     // ---- 平板端负一屏优化（智能助理小部件） ----

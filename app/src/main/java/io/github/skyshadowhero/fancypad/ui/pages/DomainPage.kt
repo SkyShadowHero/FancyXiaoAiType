@@ -205,5 +205,11 @@ private fun DomainPage(
             padding = padding,
             scaffoldPadding = scaffoldPadding,
         )
+
+        RouteScreenshotShell -> ScreenshotShellPage(
+            uiState = uiState,
+            padding = padding,
+            scaffoldPadding = scaffoldPadding,
+        )
     }
 }
