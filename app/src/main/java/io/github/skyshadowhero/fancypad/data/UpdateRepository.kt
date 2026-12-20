@@ -6,8 +6,11 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-const val REPOSITORY_URL = "https://github.com/Xposed-Modules-Repo/io.github.skyshadowhero.fancypad"
+const val REPOSITORY_URL = "https://github.com/SkyShadowHero/FancyXiaoAiType"
 const val RELEASES_URL = "$REPOSITORY_URL/releases"
+// 更新检查从 LSPosed 仓库获取，但项目主页链接仍指向原仓库
+private const val UPDATE_RELEASES_URL =
+    "https://github.com/Xposed-Modules-Repo/io.github.skyshadowhero.fancypad/releases"
 private const val LATEST_RELEASE_API =
     "https://api.github.com/repos/Xposed-Modules-Repo/io.github.skyshadowhero.fancypad/releases/latest"
 
@@ -51,8 +54,8 @@ object UpdateRepository {
             val tag = json.optString("tag_name").trim()
             val version = SemanticVersion.parse(tag) ?: error("无法识别版本标签：$tag")
             val releasePage = json.optString("html_url").trim()
-                .takeIf { it.startsWith("$RELEASES_URL/") }
-                ?: RELEASES_URL
+                .takeIf { it.startsWith("$UPDATE_RELEASES_URL/") }
+                ?: UPDATE_RELEASES_URL
             ReleaseInfo(tag = tag, version = version, downloadUrl = releasePage)
         } finally {
             connection.disconnect()
