@@ -1,7 +1,5 @@
 package io.github.skyshadowhero.fancypad.hooks
 
-import io.github.skyshadowhero.fancypad.*
-
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.PointF
@@ -16,11 +14,11 @@ import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.text.InputType
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.InputDevice
-import android.view.inputmethod.DeleteGesture
 import android.view.inputmethod.CursorAnchorInfo
+import android.view.inputmethod.DeleteGesture
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.HandwritingGesture
 import android.view.inputmethod.InputConnection
@@ -30,8 +28,9 @@ import android.view.inputmethod.JoinOrSplitGesture
 import android.view.inputmethod.SelectGesture
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
-import java.util.concurrent.Executor
-import java.util.function.IntConsumer
+import io.github.skyshadowhero.fancypad.L
+import io.github.skyshadowhero.fancypad.hooks.StylusImeHooks.Companion.MIN_GESTURE_DP
+import io.github.skyshadowhero.fancypad.hooks.StylusImeHooks.Companion.PHYSICAL_KEYBOARD_TTL_MS
 
 /**
  * FancyPad · 随手写 —— **输入法进程侧**（作用域 `com.xiaomi.type`）。
@@ -196,7 +195,6 @@ class StylusImeHooks(private val module: XposedModule) {
         val ticket: StylusGestureCompetition.Ticket,
         val stroke: TrackedStroke,
         val ime: InputMethodService,
-        val inputConnection: InputConnection?,
         val inputTarget: InputTarget?,
     ) {
         var gesture: HandwritingGesture? = null
@@ -237,7 +235,6 @@ class StylusImeHooks(private val module: XposedModule) {
     private class InputTarget(
         val generation: Long,
         val bindingToken: IBinder?,
-        val fallbackConnection: InputConnection,
     )
 
     @Volatile private var inputGeneration = 0L
@@ -633,12 +630,10 @@ class StylusImeHooks(private val module: XposedModule) {
 
     private fun captureInputTarget(
         ime: InputMethodService,
-        connection: InputConnection? = runCatching { ime.currentInputConnection }.getOrNull(),
     ): InputTarget? {
         if (!runCatching { ime.currentInputStarted }.getOrDefault(false)) return null
-        val ic = connection ?: return null
         val token = runCatching { ime.currentInputBinding?.connectionToken }.getOrNull()
-        return InputTarget(inputGeneration, token, ic)
+        return InputTarget(inputGeneration, token)
     }
 
     private fun sameInputTarget(first: InputTarget?, second: InputTarget?): Boolean {
@@ -721,7 +716,7 @@ class StylusImeHooks(private val module: XposedModule) {
 
     private fun requestVisibleTextBounds(ime: InputMethodService) {
         val ic = runCatching { ime.currentInputConnection }.getOrNull()
-        clearVisibleTextBounds(captureInputTarget(ime, ic))
+        clearVisibleTextBounds(captureInputTarget(ime))
         if (ic == null) return
         runCatching {
             ic.requestCursorUpdates(
@@ -740,8 +735,7 @@ class StylusImeHooks(private val module: XposedModule) {
     }
 
     private fun updateVisibleTextBounds(ime: InputMethodService, info: CursorAnchorInfo) {
-        val ic = runCatching { ime.currentInputConnection }.getOrNull() ?: return
-        val target = captureInputTarget(ime, ic) ?: return
+        val target = captureInputTarget(ime) ?: return
         val mapped = runCatching {
             val matrix = info.matrix
             info.visibleLineBounds.mapNotNull { source ->
@@ -821,13 +815,13 @@ class StylusImeHooks(private val module: XposedModule) {
                         val toolType = chain.getArg(0) as? Int ?: MotionEvent.TOOL_TYPE_UNKNOWN
                         val physicalKeyboard = hasPhysicalKeyboard(ime)
                         reconcileMode(ime, "editor_tool_type")
-                        if (physicalKeyboard) {
+                        lastEditorToolType = if (physicalKeyboard) {
                             // 不把值缓存给未来的 onStartInputView，避免它沿用一次旧 STYLUS；
                             // 但当前回调本身是首笔的新鲜信号，仍需立即预挂 UI。否则实体键盘下
                             // 第一笔只负责唤醒 IME 宿主，用户必须再点一次才会出现工具栏。
-                            lastEditorToolType = MotionEvent.TOOL_TYPE_UNKNOWN
+                            MotionEvent.TOOL_TYPE_UNKNOWN
                         } else {
-                            lastEditorToolType = toolType
+                            toolType
                         }
                         if (toolType == MotionEvent.TOOL_TYPE_STYLUS) {
                             imeInstance = ime
@@ -1465,7 +1459,7 @@ class StylusImeHooks(private val module: XposedModule) {
         return shapesOf(stroke, m) and need != 0
     }
 
-    private class Geometry(val stroke: List<PencilEngine.Pt>) {
+    private class Geometry(stroke: List<PencilEngine.Pt>) {
         val first: PencilEngine.Pt = stroke.first()
         val last: PencilEngine.Pt = stroke.last()
         val minX: Float
@@ -1601,7 +1595,6 @@ class StylusImeHooks(private val module: XposedModule) {
             ticket,
             stroke,
             ime,
-            sessionIc,
             sessionTarget,
         )
         gestureAttempt = attempt
@@ -1765,8 +1758,8 @@ class StylusImeHooks(private val module: XposedModule) {
         try {
             ic.performHandwritingGesture(
                 gesture,
-                Executor { command -> mainHandler.post(command) },
-                IntConsumer { result -> onGesturePerformResult(attempt, name, result) },
+                { command -> mainHandler.post(command) },
+                { result -> onGesturePerformResult(attempt, name, result) },
             )
             val timeout = Runnable { onGesturePerformTimeout(attempt, name) }
             attempt.performTimeout = timeout
@@ -1873,7 +1866,7 @@ class StylusImeHooks(private val module: XposedModule) {
         val bounds: List<StylusLineBounds>? = synchronized(visibleTextLock) {
             if (sameInputTarget(visibleTextTarget, attempt.inputTarget)) visibleTextBounds else null
         }
-        if (bounds == null || bounds.isEmpty()) {
+        if (bounds.isNullOrEmpty()) {
             // null = 还没收到宿主回报（请求在前，回调可能迟到）；空 = 宿主回报了但没有可见行
             //（空输入框 / 宿主没实现 visibleLineBounds）。两者都按宽容策略放行，但日志要分开，
             // 否则线上根本分不清"门控失效"和"输入框是空的"。
@@ -1986,7 +1979,7 @@ class StylusImeHooks(private val module: XposedModule) {
         expectedTarget: InputTarget?,
     ): InputConnection? {
         val ic = runCatching { ime.currentInputConnection }.getOrNull() ?: return null
-        if (!sameInputTarget(expectedTarget, captureInputTarget(ime, ic))) {
+        if (!sameInputTarget(expectedTarget, captureInputTarget(ime))) {
             L.i("event=stylus_write_skipped reason=input_connection_changed")
             return null
         }
@@ -2037,7 +2030,7 @@ class StylusImeHooks(private val module: XposedModule) {
         sessionIme = ime
         imeInstance = ime
         sessionIc = ime.currentInputConnection
-        sessionTarget = captureInputTarget(ime, sessionIc)
+        sessionTarget = captureInputTarget(ime)
         if (activeInsertModeSignal != null &&
             !sameInputTarget(activeInsertModeTarget, sessionTarget)
         ) {
@@ -2417,9 +2410,9 @@ class StylusImeHooks(private val module: XposedModule) {
                 sendKey(ic, KeyEvent.KEYCODE_DEL)
             }
 
-            StylusToolbar.Action.UNDO -> doUndo(ime, ic)
+            StylusToolbar.Action.UNDO -> doUndo(ic)
 
-            StylusToolbar.Action.REDO -> doRedo(ime, ic)
+            StylusToolbar.Action.REDO -> doRedo(ic)
 
             StylusToolbar.Action.SEND -> {
                 finishComposingQuietly(ic)
@@ -2437,7 +2430,7 @@ class StylusImeHooks(private val module: XposedModule) {
         }
     }
 
-    private fun doUndo(ime: InputMethodService, ic: InputConnection) {
+    private fun doUndo(ic: InputConnection) {
         finishComposingQuietly(ic)
         val last = undoStack.removeLastOrNull()
         if (last == null) {
@@ -2466,7 +2459,7 @@ class StylusImeHooks(private val module: XposedModule) {
         L.i("event=stylus_toolbar_undo len=${last.length} ok=$ok")
     }
 
-    private fun doRedo(ime: InputMethodService, ic: InputConnection) {
+    private fun doRedo(ic: InputConnection) {
         val text = redoStack.removeLastOrNull()
         if (text == null) {
             // 搜狗原实现 getKeyEvent(53) + META_CTRL_ON —— 就是 Ctrl+Y（53 = KEYCODE_Y）

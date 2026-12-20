@@ -1,6 +1,7 @@
 package io.github.skyshadowhero.fancypad.hooks
 
-import io.github.skyshadowhero.fancypad.*
+import io.github.skyshadowhero.fancypad.hooks.Target.NAME_TOOLBAR_HEIGHT
+import io.github.skyshadowhero.fancypad.hooks.Target.NAME_TOOLBAR_VPADDING
 
 /**
  * 目标 App（超级小爱输入法 / Xiaomi Hyper XiaoAi Keyboard）专有常量。
@@ -79,11 +80,6 @@ object Target {
         RES_GAP_Q18_INNER_PORT,
     )
 
-    val ALL_GAP_RES_IDS = LANDSCAPE_GAP_RES_IDS + PORTRAIT_GAP_RES_IDS
-
-    // ---- 输入法服务 ----
-    const val CLS_IME_SERVICE = "com.mi.ime.MiInputMethodService"
-
     /**
      * 资源名映射（用于运行时按名解析 ID）。
      *
@@ -139,7 +135,6 @@ object Target {
     const val RES_KEY_LARGE_CORNER = 0x7f07020e      // keyboard_key_large_corner_radius = 22.0dip
     const val RES_QWERTY_LAND_KEY_CORNER = 0x7f0709fa // pad_qwerty_landscape_key_corner_radius = 8.0dip
     const val RES_T9_LAND_KEY_CORNER = 0x7f070a28   // pad_t9_landscape_key_corner_radius = 8.0dip
-    const val RES_KB_CONTAINER_CORNER = 0x7f0701fc   // keyboard_container_corner_radius = 24.0dip（实测 61.95px）
 
     /**
      * 按键预览气泡（点击按键时弹出来的放大气泡）的圆角。
@@ -168,18 +163,8 @@ object Target {
 
     val MARGIN_NAMES = MARGIN_HORIZONTAL_NAMES
 
-    /**
-     * 按键圆角资源集合（统一改，不分横竖屏、不按角区分）。
-     * 通用键圆角与横屏专用键圆角都会用到，全部纳入。
-     */
-    val KEY_CORNER_RES_IDS = intArrayOf(
-        RES_KEY_CORNER, RES_KEY_LARGE_CORNER,
-        RES_QWERTY_LAND_KEY_CORNER, RES_T9_LAND_KEY_CORNER,
-    )
-
     /** 默认圆角（dip） */
     const val ORIGINAL_KEY_CORNER_DP = 8f
-    const val ORIGINAL_KEY_LARGE_CORNER_DP = 22f
 
     // ---- 按键间距 / 键高资源（横屏取 pad_landscape 版，竖屏取 pad_portrait 版）----
     const val RES_KEY_HEIGHT_LAND = 0x7f0709fb   // pad_qwerty_landscape_key_height        = 51.5dip
@@ -188,12 +173,6 @@ object Target {
     const val RES_KEY_SPACING_PORT = 0x7f070212  // keyboard_key_spacing_pad_portrait      =  8.0dip
     const val RES_ROW_SPACING_LAND = 0x7f070a00  // pad_qwerty_landscape_row_spacing       = 10.0dip
     const val RES_ROW_SPACING_PORT = 0x7f070218  // keyboard_key_vertical_spacing_pad_portrait = 10.0dip
-
-    val ALL_SPACE_RES_IDS = intArrayOf(
-        RES_KEY_HEIGHT_LAND, RES_KEY_HEIGHT_PORT,
-        RES_KEY_SPACING_LAND, RES_KEY_SPACING_PORT,
-        RES_ROW_SPACING_LAND, RES_ROW_SPACING_PORT,
-    )
 
     // ==================================================================
     // 触屏候选词 / 悬浮键盘的工具栏与候选窗口（0.2.974 实测资源名）

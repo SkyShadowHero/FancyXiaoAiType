@@ -29,6 +29,9 @@ import top.yukonga.miuix.kmp.symbol.toImageVector
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.WeakHashMap
+import androidx.core.view.size
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.get
 
 /**
  * FancyPad · 「文件管理器键鼠」域：让小米文件管理器（`com.android.fileexplorer`）在鼠标 /
@@ -254,7 +257,7 @@ class FileManagerHooks(private val module: XposedInterface) {
             .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
             .intercept { chain ->
                 val handled = if (!HookPrefs.fileManagerEnabled()) false else {
-                    val rv = chain.getThisObject() as? ViewGroup
+                    val rv = chain.thisObject as? ViewGroup
                     val ev = chain.getArg(0) as? MotionEvent
                     if (rv == null || ev == null) false
                     else runCatching { handleTouch(rv, ev, true) }.getOrDefault(false)
@@ -268,7 +271,7 @@ class FileManagerHooks(private val module: XposedInterface) {
             .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
             .intercept { chain ->
                 val handled = if (!HookPrefs.fileManagerEnabled()) false else {
-                    val rv = chain.getThisObject() as? ViewGroup
+                    val rv = chain.thisObject as? ViewGroup
                     val ev = chain.getArg(0) as? MotionEvent
                     if (rv == null || ev == null) false
                     else runCatching { handleTouch(rv, ev, false) }.getOrDefault(false)
@@ -291,7 +294,7 @@ class FileManagerHooks(private val module: XposedInterface) {
             .setId("filemgr_hover")
             .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
             .intercept { chain ->
-                val rv = chain.getThisObject() as? ViewGroup
+                val rv = chain.thisObject as? ViewGroup
                 val ev = chain.getArg(0) as? MotionEvent
                 if (rv != null && ev != null && isRecyclerView(rv) &&
                     HookPrefs.fileManagerEnabled() && HookPrefs.fileManagerHover()
@@ -321,7 +324,7 @@ class FileManagerHooks(private val module: XposedInterface) {
                 val result = chain.proceed()
                 if (HookPrefs.fileManagerEnabled() && HookPrefs.fileManagerHover()) {
                     runCatching {
-                        val v = chain.getThisObject() as? ViewGroup
+                        val v = chain.thisObject as? ViewGroup
                         val canvas = chain.getArg(0) as? Canvas
                         if (v != null && canvas != null) {
                             val checkpoint = canvas.save()
@@ -370,7 +373,7 @@ class FileManagerHooks(private val module: XposedInterface) {
             .intercept { chain ->
                 val result = chain.proceed()
                 runCatching {
-                    val popup = chain.getThisObject() as? android.widget.PopupWindow
+                    val popup = chain.thisObject as? android.widget.PopupWindow
                     val content = popup?.contentView
                     if (content != null) {
                         lastPopupContent = content
@@ -389,7 +392,7 @@ class FileManagerHooks(private val module: XposedInterface) {
             .intercept { chain ->
                 val result = chain.proceed()
                 runCatching {
-                    val popup = chain.getThisObject() as? android.widget.PopupWindow
+                    val popup = chain.thisObject as? android.widget.PopupWindow
                     val content = popup?.contentView
                     if (content != null) {
                         lastPopupContent = content
@@ -430,8 +433,8 @@ class FileManagerHooks(private val module: XposedInterface) {
                 runCatching {
                     capturedMode = chain.getArg(0) as? android.view.ActionMode
                     capturedMenu = chain.getArg(1) as? android.view.Menu
-                    capturedCallback = chain.getThisObject() as? android.view.ActionMode.Callback
-                    Diag.write("filemgr_menu", "am_captured size=${capturedMenu?.size()}")
+                    capturedCallback = chain.thisObject as? android.view.ActionMode.Callback
+                    Diag.write("filemgr_menu", "am_captured size=${capturedMenu?.size}")
                 }
                 result
             }
@@ -521,12 +524,12 @@ class FileManagerHooks(private val module: XposedInterface) {
                 statCtrlShift++
                 if (inSelection) child.performClick() else enterSelection(child, adapter, pos, rv)
             }
-            shift -> {
+
+            else -> {
                 statCtrlShift++
                 if (inSelection && pos >= 0) rangeSelect(rv, adapter, anchors[rv] ?: pos, pos)
                 else enterSelection(child, adapter, pos, rv)
             }
-            else -> return false
         }
         anchors[rv] = pos
         swallowed[rv] = true
@@ -627,7 +630,7 @@ class FileManagerHooks(private val module: XposedInterface) {
 
         if (HookPrefs.fileManagerEnabled()) {
             val values = hoverValues[rv]
-            if (values != null && values.isNotEmpty()) {
+            if (!values.isNullOrEmpty()) {
                 for ((item, amount) in values.entries.toList()) {
                     if (amount <= 0.001f) continue
                     if (item.parent !== rv || !isListItem(rv, item)) continue
@@ -701,13 +704,13 @@ class FileManagerHooks(private val module: XposedInterface) {
             val fg = sidebar.getChildAt(i).foreground ?: continue
             for (state in states) {
                 val color = runCatching {
-                    val bmp = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+                    val bmp = createBitmap(4, 4)
                     val canvas = Canvas(bmp)
                     val drawable = fg.constantState?.newDrawable()?.mutate() ?: fg
                     drawable.setBounds(0, 0, 4, 4)
                     drawable.state = state
                     drawable.draw(canvas)
-                    val px = bmp.getPixel(2, 2)
+                    val px = bmp[2, 2]
                     bmp.recycle()
                     px
                 }.getOrNull()
@@ -1103,10 +1106,8 @@ class FileManagerHooks(private val module: XposedInterface) {
             return null
         }
         val field = findField(adapter.javaClass, "expandableList")
-        if (field == null) {
-            // 「我的平板」是另一套适配器（FileSimpleAdapter 家族，没有 expandableList）
+            ?: // 「我的平板」是另一套适配器（FileSimpleAdapter 家族，没有 expandableList）
             return listItemFileInfo(adapter, position)
-        }
         field.isAccessible = true
         val list = field.get(adapter)
         if (list == null) {
@@ -1423,7 +1424,7 @@ class FileManagerHooks(private val module: XposedInterface) {
         val menu = capturedMenu ?: return false
         val mode = capturedMode ?: return false
         val callback = capturedCallback ?: return false
-        for (i in 0 until menu.size()) {
+        for (i in 0 until menu.size) {
             val item = menu.getItem(i) ?: continue
             if (item.title?.toString() == label) {
                 Diag.write("filemgr_menu", "am_invoke label=$label id=${item.itemId}")

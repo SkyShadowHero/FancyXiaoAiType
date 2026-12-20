@@ -154,7 +154,7 @@ public final class HookPrefs {
 
     /**
      * 强制从框架重读一遍偏好。
-     *
+     * <p>
      * 为什么不只靠 {@link #bind} 时的快照 + 变更监听：实测**已注入的应用进程**不一定能收到
      * 框架的偏好变更通知，于是 App 里关掉开关后，Hook 侧仍拿着旧快照（表现为「关了没生效」）。
      * 菜单弹出是低频事件，这里重新走一次 getRemotePreferences 的代价可接受。
@@ -341,7 +341,7 @@ public final class HookPrefs {
             // 用户把某一组 key 全打开时，拼出来的字符串可能正好等于当年那几套默认值，
             // 迁移逻辑会把它当成「老用户升级」，直接把菜单重置回默认的 5 项
             // （表现就是「10 项全开会只剩 5 项」）。存的是什么就用什么。
-            fileManagerMenuItems = (stored == null || stored.isEmpty())
+            fileManagerMenuItems = stored.isEmpty()
                     ? PrefKeys.FILEMGR_MENU_ITEMS_DEFAULT
                     : stored;
         } catch (Throwable ignored) {
@@ -349,7 +349,7 @@ public final class HookPrefs {
         try {
             String storedOrder = p.getString(
                     PrefKeys.FILEMGR_MENU_ORDER, PrefKeys.FILEMGR_MENU_ORDER_DEFAULT);
-            fileManagerMenuOrder = (storedOrder == null || storedOrder.isEmpty())
+            fileManagerMenuOrder = storedOrder.isEmpty()
                     ? PrefKeys.FILEMGR_MENU_ORDER_DEFAULT
                     : storedOrder;
         } catch (Throwable ignored) {
@@ -400,11 +400,6 @@ public final class HookPrefs {
         return parallelEnabled && hyperViewScaleEnabled;
     }
 
-    /** 平板动画修复总开关（EmbeddingHooks / EmbeddingRatioHooks / HyperViewScaleHooks 共用）。 */
-    public static boolean parallelEnabled() {
-        return parallelEnabled;
-    }
-
     public static boolean cursorEnabled() {
         return cursorEnabled;
     }
@@ -421,13 +416,13 @@ public final class HookPrefs {
     /** 下限；与上限对齐（配置写反时以较小值为准），并夹在 (0, 0.5] 内。 */
     public static float embeddingRatioMin() {
         float lo = Math.min(embeddingRatioMin, embeddingRatioMax);
-        return Math.max(0.05f, Math.min(0.49f, lo));
+        return Math.clamp(lo, 0.05f, 0.49f);
     }
 
     /** 上限；同上，夹在 [0.5, 0.95) 内。 */
     public static float embeddingRatioMax() {
         float hi = Math.max(embeddingRatioMin, embeddingRatioMax);
-        return Math.min(0.95f, Math.max(0.51f, hi));
+        return Math.clamp(hi, 0.51f, 0.95f);
     }
 
     /** 白名单为空 = 谁都不生效；否则要求当前进程包名在列表里。 */
@@ -559,16 +554,6 @@ public final class HookPrefs {
         }
     }
 
-    /**
-     * 显式触发一次后台刷新，不等节流。
-     *
-     * <p>给「会话开始」这类低频时机用：注入进程不一定收得到偏好变更通知，
-     * 靠 Hook 热点里的节流刷新又可能刚好卡在两次之间。
-     */
-    public static void refreshSoon(XposedInterface module) {
-        refreshIfStale(module, 0L);
-    }
-
     /** 刷新线程：单线程、守护线程，名字带 fancypad 便于在 ps/日志里认出来。 */
     private static java.util.concurrent.Executor executor() {
         java.util.concurrent.Executor e = refreshExecutor;
@@ -585,11 +570,6 @@ public final class HookPrefs {
             }
             return refreshExecutor;
         }
-    }
-
-    /** 随手写总开关（读快照，不触发刷新）。 */
-    public static boolean stylusEnabled() {
-        return stylusEnabled;
     }
 
     public static boolean stylusToolbarEnabled() {
@@ -727,4 +707,5 @@ public final class HookPrefs {
     public static boolean fileManagerMenuIcons() {
         return fileManagerMenuIcons;
     }
+
 }

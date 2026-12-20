@@ -162,9 +162,6 @@ object ConfigLoader {
                         PrefKeys.FLOATBAR_CORNER_DEFAULT,
                     )
                 }.getOrDefault(PrefKeys.FLOATBAR_CORNER_DEFAULT),
-                floatBarUnifiedShadow = p.runCatching {
-                    getBoolean(PrefKeys.FLOATBAR_UNIFIED_SHADOW, false)
-                }.getOrDefault(false),
                 // ---- 悬浮键盘：工具栏 ----
                 toolbarShadowDp = p.runCatching {
                     getFloat(PrefKeys.TOOLBAR_SHADOW_DP, PrefKeys.TOOLBAR_SHADOW_DEFAULT)
@@ -244,12 +241,6 @@ object ConfigLoader {
         }
     }
 
-    fun readLong(key: String, def: Long = 0L): Long = try {
-        prefs?.runCatching { getLong(key, def) }?.getOrDefault(def) ?: def
-    } catch (t: Throwable) {
-        def
-    }
-
     data class Cfg(
         /** 「虚拟键盘」总开关。 */
         val virtualKbEnabled: Boolean,
@@ -281,8 +272,6 @@ object ConfigLoader {
         val floatBarCornerDp: Float,
         /** 候选窗口圆角。 */
         val floatBarCandidateCornerDp: Float,
-        /** 工具栏（展开态与 mini）和候选窗口采用统一自绘阴影。 */
-        val floatBarUnifiedShadow: Boolean,
         // ---- 悬浮键盘：工具栏 ----
         val toolbarShadowDp: Float,
         val toolbarButtonSpacingDp: Float,
@@ -316,8 +305,6 @@ object ConfigLoader {
         /** 解锁后的最大倍率（相对键盘自然宽度） */
         val floatKbMaxScale: Float,
     ) {
-        /** 按当前是否横屏取对应间隙 */
-        fun gapFor(landscape: Boolean): Float = if (landscape) gapLand else gapPort
 
         companion object {
             val DEFAULT = Cfg(
@@ -343,7 +330,6 @@ object ConfigLoader {
                 floatBarEnabled = false,
                 floatBarCornerDp = PrefKeys.FLOATBAR_CORNER_DEFAULT,
                 floatBarCandidateCornerDp = PrefKeys.FLOATBAR_CORNER_DEFAULT,
-                floatBarUnifiedShadow = false,
                 toolbarShadowDp = PrefKeys.TOOLBAR_SHADOW_DEFAULT,
                 toolbarButtonSpacingDp = PrefKeys.TOOLBAR_BUTTON_SPACING_DEFAULT,
                 toolbarVPaddingDp = PrefKeys.TOOLBAR_VPADDING_DEFAULT,

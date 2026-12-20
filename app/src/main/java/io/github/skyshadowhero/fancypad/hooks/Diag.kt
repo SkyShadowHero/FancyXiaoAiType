@@ -1,7 +1,6 @@
 package io.github.skyshadowhero.fancypad.hooks
 
-import io.github.skyshadowhero.fancypad.*
-
+import io.github.skyshadowhero.fancypad.hooks.Diag.MAX_BYTES
 import java.io.File
 
 /**
@@ -45,7 +44,7 @@ object Diag {
             val kept = if (existing.length + text.length > MAX_BYTES) "" else existing
             file.parentFile?.mkdirs()
             file.writeText(kept + text)
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             // 诊断失败绝不能影响功能
         }
     }

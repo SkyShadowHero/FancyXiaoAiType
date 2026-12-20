@@ -133,7 +133,7 @@ class HyperViewScaleHooks(private val module: XposedModule) {
      * @param pkg 目标包名（先看系统配置表里有没有它，没有就别浪费一次 12MB 的 dex 加载）。
      * @return true = 已处理（装上了 / 不需要）。
      */
-    fun installAppHooks(pkg: String, cl: ClassLoader): Boolean {
+    fun installAppHooks(pkg: String): Boolean {
         if (appInstalled) return true
         if (!packageNeedsViewScale(pkg)) {
             appInstalled = true
@@ -141,7 +141,7 @@ class HyperViewScaleHooks(private val module: XposedModule) {
             return true
         }
         return try {
-            installAppHooksUnsafe(pkg, cl)
+            installAppHooksUnsafe(pkg)
         } catch (t: Throwable) {
             appInstalled = true
             L.e("event=hvs_app_install_threw pkg=$pkg", t)
@@ -150,7 +150,7 @@ class HyperViewScaleHooks(private val module: XposedModule) {
         }
     }
 
-    private fun installAppHooksUnsafe(pkg: String, cl: ClassLoader): Boolean {
+    private fun installAppHooksUnsafe(pkg: String): Boolean {
         // 1) 自己挂 jar：父加载器传 null → BootClassLoader，stub 类身份才和 framework 里的一致
         val ourLoader = PathClassLoader(JAR_PATH, null as ClassLoader?)
         val managerCls = Class.forName(CLS_REMOTE_MANAGER, false, ourLoader)
@@ -228,7 +228,7 @@ class HyperViewScaleHooks(private val module: XposedModule) {
         }
         val bundle = try {
             info.javaClass.getField("viewScaleInfo").get(info) as? Bundle
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             null
         }
         if (bundle == null) {
@@ -236,7 +236,7 @@ class HyperViewScaleHooks(private val module: XposedModule) {
             return true
         }
         try {
-            bundle.setClassLoader(ourLoader)
+            bundle.classLoader = ourLoader
         } catch (t: Throwable) {
             Diag.write("hvs", "setClassLoader failed: $t")
         }
@@ -474,8 +474,8 @@ class HyperViewScaleHooks(private val module: XposedModule) {
         return try {
             val cls = Class.forName(CLS_BG_THREAD, false, null as ClassLoader?)
             cls.getDeclaredMethod("getHandler").apply { isAccessible = true }.invoke(null) as Handler
-        } catch (t: Throwable) {
-            HandlerThread("hvs-capture").apply { start() }.let { Handler(it.looper) }
+        } catch (_: Throwable) {
+            Handler(HandlerThread("hvs-capture").apply { start() }.looper)
         }
     }
 

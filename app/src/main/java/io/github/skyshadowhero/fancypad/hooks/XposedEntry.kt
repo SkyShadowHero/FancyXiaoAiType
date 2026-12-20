@@ -5,7 +5,6 @@ import io.github.skyshadowhero.fancypad.*
 import android.os.Handler
 import android.os.Looper
 import android.view.View
-import android.view.ViewGroup
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -367,7 +366,7 @@ class XposedEntry : XposedModule() {
                 // 系统没在 view_scale_config.json 里收录的包拿不到 viewScaleInfo，
                 // HyperViewScaleRemoteManager 自己会在 handleBindApplication 里早退，
                 // 触发不到我们这几个 hook（类在 boot classpath，加载成本也接近零）。
-                installWithRetry("app_hyper_view_scale") { hyperViewScaleHooks.installAppHooks(pkg, cl) }
+                installWithRetry("app_hyper_view_scale") { hyperViewScaleHooks.installAppHooks(pkg) }
             }
         }
     }
@@ -406,7 +405,7 @@ class XposedEntry : XposedModule() {
             try {
                 h.unhook()
                 off++
-            } catch (t: Throwable) {
+            } catch (_: Throwable) {
                 L.w("event=hot_reload_unhook_failed id=${runCatching { h.id }.getOrNull()}")
             }
         }
@@ -476,9 +475,7 @@ class XposedEntry : XposedModule() {
         var ok = 0
 
         // 1) 与输入法版本无关的 Hook 先装：资源尺寸覆写按资源名解析，不碰混淆类名。
-        ok += hookResourcesDimension(cl)
-        // 统一自绘阴影使用独立的 Paint.setShadowLayer 伴随窗口，不再依赖系统 elevation。
-        ok += hookUnifiedFloatingShadows(cl)
+        ok += hookResourcesDimension()
 
         // 2) 按混淆类名定位的部分：先从分档表挑出匹配当前输入法版本的一档。
         //    未记录的新版本会返回 null —— 此时只有上面的资源类 Hook 生效，
@@ -528,7 +525,7 @@ class XposedEntry : XposedModule() {
      * 它**不经过** Compose 的尺寸解析器 a.a.t，所以只 Hook `a.a.t` 无效（已实测确认）。
      * 这里直接 Hook Resources 的取尺寸方法，覆盖全部调用路径。
      */
-    private fun hookResourcesDimension(cl: ClassLoader): Int {
+    private fun hookResourcesDimension(): Int {
         var ok = 0
         try {
             val resourcesCls = android.content.res.Resources::class.java
@@ -541,7 +538,7 @@ class XposedEntry : XposedModule() {
                 .intercept { chain ->
                     val resId = chain.getArg(0) as? Int ?: return@intercept chain.proceed()
                     val original = chain.proceed()
-                    overrideDimension(chain.getThisObject() as? android.content.res.Resources, resId, original, false)
+                    overrideDimension(chain.thisObject as? android.content.res.Resources, resId, original, false)
                 }
             ok++
 
@@ -554,7 +551,7 @@ class XposedEntry : XposedModule() {
                 .intercept { chain ->
                     val resId = chain.getArg(0) as? Int ?: return@intercept chain.proceed()
                     val original = chain.proceed()
-                    overrideDimension(chain.getThisObject() as? android.content.res.Resources, resId, original, true)
+                    overrideDimension(chain.thisObject as? android.content.res.Resources, resId, original, true)
                 }
             ok++
 
@@ -569,7 +566,7 @@ class XposedEntry : XposedModule() {
                 .intercept { chain ->
                     val resId = chain.getArg(0) as? Int ?: return@intercept chain.proceed()
                     val original = chain.proceed()
-                    overrideDimension(chain.getThisObject() as? android.content.res.Resources, resId, original, true)
+                    overrideDimension(chain.thisObject as? android.content.res.Resources, resId, original, true)
                 }
             ok++
         } catch (t: Throwable) {
@@ -577,144 +574,6 @@ class XposedEntry : XposedModule() {
         }
         return ok
     }
-
-    /**
-     * 悬浮阴影的窗口接线。
-     *
-     * 全部挂在**框架 API** 上：`WindowManagerImpl.addView` / `updateViewLayout` 与
-     * `PopupWindow.show* / update / dismiss`。不再 `loadClass` 输入法的混淆类 —— 那些名字
-     * 每次发版都会整体重排，按名字接的线一更新就静默断掉（0.2.1571 丢阴影就是这么来的，
-     * 而且不报错、只有 `hook_failed` 一条日志）。
-     *
-     * 哪个窗口该画、算工具栏还是候选条，由 [UnifiedFloatingShadow.considerWindow] 在窗口
-     * 量出真实尺寸后按形状判断；判不出来就不碰。
-     */
-    private fun hookUnifiedFloatingShadows(cl: ClassLoader): Int {
-        var ok = 0
-
-        // 1) 新窗口：键盘本体是 TYPE_INPUT_METHOD，会被类型过滤掉；面板/子面板才会留下。
-        try {
-            val wmImpl = Class.forName("android.view.WindowManagerImpl")
-            val addView = wmImpl.declaredMethods.first {
-                it.name == "addView" && it.parameterCount == 2 &&
-                    View::class.java.isAssignableFrom(it.parameterTypes[0])
-            }.also { it.isAccessible = true }
-            hook(addView)
-                .setId("floating_shadow_window_added")
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val added = chain.getArg(0) as? View
-                    if (added != null) UnifiedFloatingShadow.considerWindow(added)
-                    chain.proceed()
-                }
-            ok++
-        } catch (t: Throwable) {
-            L.e("event=hook_failed target=floating_shadow_window_added", t)
-        }
-
-        // 2) 工具栏窗口框：提交给 WMS 前撑开阴影边距并外移左上角，proceed 之后立刻还原。
-        try {
-            val wmImpl = Class.forName("android.view.WindowManagerImpl")
-            val updateViewLayout = wmImpl.declaredMethods.first {
-                it.name == "updateViewLayout" && it.parameterCount == 2 &&
-                    View::class.java.isAssignableFrom(it.parameterTypes[0])
-            }.also { it.isAccessible = true }
-            hook(updateViewLayout)
-                .setId("floating_shadow_toolbar_layout")
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val restore = UnifiedFloatingShadow.applyToolbarLayoutParams(
-                        chain.getArg(0) as? View,
-                        chain.getArg(1),
-                    )
-                    if (restore == null) {
-                        chain.proceed()
-                    } else {
-                        try {
-                            chain.proceed()
-                        } finally {
-                            restore()
-                        }
-                    }
-                }
-            ok++
-        } catch (t: Throwable) {
-            L.e("event=hook_failed target=floating_shadow_toolbar_layout", t)
-        }
-
-        // 3) 候选条是传统 PopupWindow：显示 / 位置更新 / 关闭三个框架方法就够兜住生命周期。
-        ok += hookCandidatePopupWindows()
-
-        return ok
-    }
-
-    /** `PopupWindow` 上的三条框架方法；缺哪个就跳过哪个，不影响剩下的。 */
-    private fun hookCandidatePopupWindows(): Int {
-        var ok = 0
-        val popup = android.widget.PopupWindow::class.java
-        val int = Int::class.javaPrimitiveType ?: return 0
-        val showSignatures = listOf(
-            arrayOf<Class<*>>(View::class.java, int, int, int),
-            arrayOf<Class<*>>(View::class.java, int, int),
-        )
-        for (signature in showSignatures) {
-            val method = runCatching {
-                popup.getDeclaredMethod(
-                    if (signature.size == 4) "showAtLocation" else "showAsDropDown",
-                    *signature,
-                ).also { it.isAccessible = true }
-            }.getOrNull() ?: continue
-            runCatching {
-                hook(method)
-                    .setId("floating_shadow_candidate_show")
-                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                    .intercept { chain ->
-                        val result = chain.proceed()
-                        (chain.thisObject as? android.widget.PopupWindow)
-                            ?.let(UnifiedFloatingShadow::observeCandidate)
-                        result
-                    }
-            }.onSuccess { ok++ }.onFailure {
-                L.w("event=hook_failed target=floating_shadow_candidate_show msg=${it.message}")
-            }
-        }
-        runCatching {
-            popup.getDeclaredMethod("update", int, int, int, int)
-                .also { it.isAccessible = true }
-        }.getOrNull()?.let { method ->
-            runCatching {
-                hook(method)
-                    .setId("floating_shadow_candidate_update")
-                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                    .intercept { chain ->
-                        val result = chain.proceed()
-                        (chain.thisObject as? android.widget.PopupWindow)
-                            ?.let(UnifiedFloatingShadow::refreshCandidate)
-                        result
-                    }
-            }.onSuccess { ok++ }.onFailure {
-                L.w("event=hook_failed target=floating_shadow_candidate_update msg=${it.message}")
-            }
-        }
-        runCatching {
-            popup.getDeclaredMethod("dismiss").also { it.isAccessible = true }
-        }.getOrNull()?.let { method ->
-            runCatching {
-                hook(method)
-                    .setId("floating_shadow_candidate_dismiss")
-                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                    .intercept { chain ->
-                        (chain.thisObject as? android.widget.PopupWindow)
-                            ?.let(UnifiedFloatingShadow::dismissCandidate)
-                        chain.proceed()
-                    }
-            }.onSuccess { ok++ }.onFailure {
-                L.w("event=hook_failed target=floating_shadow_candidate_dismiss msg=${it.message}")
-            }
-        }
-        return ok
-    }
-
 
     /** 资源名 -> ID（运行时解析，缓存）。ID 随版本变化，名字稳定。 */
     private val nameToId = HashMap<String, Int>()
@@ -732,7 +591,7 @@ class XposedEntry : XposedModule() {
             val id = try {
                 val a = res.getIdentifier(name, "dimen", Target.PACKAGE)
                 if (a != 0) a else res.getIdentifier(name, "dimen", null)
-            } catch (t: Throwable) {
+            } catch (_: Throwable) {
                 0
             }
             val finalId = if (id != 0) id else fallback
@@ -750,7 +609,7 @@ class XposedEntry : XposedModule() {
         for (name in Target.MARGIN_NAMES) {
             val id = try {
                 res.getIdentifier(name, "dimen", Target.PACKAGE)
-            } catch (t: Throwable) {
+            } catch (_: Throwable) {
                 0
             }
             nameToId[name] = id
@@ -772,7 +631,7 @@ class XposedEntry : XposedModule() {
         for (name in Target.FLOATING_NAMES) {
             val id = try {
                 res.getIdentifier(name, "dimen", Target.PACKAGE)
-            } catch (t: Throwable) {
+            } catch (_: Throwable) {
                 0
             }
             nameToId[name] = id
@@ -907,17 +766,7 @@ class XposedEntry : XposedModule() {
 
         // ---- 悬浮键盘：工具栏 ----
         resId == nameToId[Target.NAME_TOOLBAR_SHADOW] ->
-            if (cfg.floatBarEnabled) {
-                if (cfg.floatBarUnifiedShadow) {
-                    // 统一自绘模式由 UnifiedFloatingShadow 画完整 blur/offset/color；
-                    // Compose + PopupWindow 原生 elevation 必须为 0，避免叠影。
-                    0f
-                } else {
-                    cfg.toolbarShadowDp
-                }
-            } else {
-                null
-            }
+            if (cfg.floatBarEnabled) cfg.toolbarShadowDp else null
         resId == nameToId[Target.NAME_TOOLBAR_BUTTON_SPACING] ->
             if (cfg.floatBarEnabled) cfg.toolbarButtonSpacingDp else null
         resId == nameToId[Target.NAME_TOOLBAR_VPADDING] ->
@@ -958,15 +807,7 @@ class XposedEntry : XposedModule() {
         resId == nameToId[Target.NAME_CAND_WIN_PINYIN_BOTTOM] ->
             if (cfg.floatBarEnabled) cfg.candWinPinyinBottomDp else null
         resId == nameToId[Target.NAME_CAND_WIN_SHADOW] ->
-            if (cfg.floatBarEnabled) {
-                if (cfg.floatBarUnifiedShadow) {
-                    0f
-                } else {
-                    cfg.candWinShadowDp
-                }
-            } else {
-                null
-            }
+            if (cfg.floatBarEnabled) cfg.candWinShadowDp else null
         resId == nameToId[Target.NAME_CAND_WIN_SPACING] ->
             if (cfg.floatBarEnabled) cfg.candWinSpacingDp else null
         // 悬浮候选窗口的候选词字号（行高由 resolveScale 按同比例联动，无需单独设）
@@ -1012,7 +853,7 @@ class XposedEntry : XposedModule() {
 
     private fun loadClass(cl: ClassLoader, name: String): Class<*>? = try {
         cl.loadClass(name)
-    } catch (t: Throwable) {
+    } catch (_: Throwable) {
         L.w("event=class_missing name=$name (可能是版本不符，已降级)")
         null
     }
@@ -1030,7 +871,7 @@ class XposedEntry : XposedModule() {
         if (cls == null) return null
         val candidates = try {
             cls.declaredMethods.filter { it.name == name && it.parameterCount == arity }
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             L.w("event=methods_scan_failed class=${cls.name}")
             return null
         }
@@ -1055,7 +896,7 @@ class XposedEntry : XposedModule() {
         val cls = loadClass(cl, target.padSplitDims) ?: return 0
         val ctor = try {
             cls.declaredConstructors.firstOrNull { it.parameterCount == 13 }?.also { it.isAccessible = true }
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             null
         } ?: return 0
         return try {
@@ -1190,7 +1031,7 @@ class XposedEntry : XposedModule() {
      * 加上这一条可以把概率性的巧合挡掉。
      */
     private fun isFloatingWidthRange(lo: Int, hi: Int): Boolean {
-        if (lo < minFloatingWidthPx || hi <= lo) return false
+        if (lo !in minFloatingWidthPx..<hi) return false
         val fwFromLo = lo / PrefKeys.FLOAT_KB_NATIVE_MIN_SCALE
         val fwFromHi = hi / PrefKeys.FLOAT_KB_NATIVE_MAX_SCALE
         return kotlin.math.abs(fwFromLo - fwFromHi) < 1.5f

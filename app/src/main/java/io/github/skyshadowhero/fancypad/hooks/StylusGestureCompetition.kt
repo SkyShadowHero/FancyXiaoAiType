@@ -145,7 +145,7 @@ internal data class StylusLineBounds(
             right > left && bottom > top
 
     fun contains(point: StylusPoint): Boolean =
-        point.x >= left && point.x <= right && point.y >= top && point.y <= bottom
+        point.x in left..right && point.y >= top && point.y <= bottom
 }
 
 internal object StylusTextGate {

@@ -19,8 +19,6 @@ import android.util.LruCache;
 import android.util.SparseArray;
 import android.view.PointerIcon;
 
-import androidx.annotation.NonNull;
-
 import java.io.FileInputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -71,7 +69,6 @@ public final class CursorHooks {
     private final XposedInterface module;
 
     // preset：0=AOSP 1=Material 2=Apple(MacOS) 3=GoogleDot 4=BreezeX 9=自定义(逐项选择) ≥10=导入的主题
-    private static final int PRESET_AOSP = 0;
     private static final int PRESET_MATERIAL = 1;
     private static final int PRESET_APPLE = 2;
     private static final int PRESET_GOOGLEDOT = 3;
@@ -80,12 +77,6 @@ public final class CursorHooks {
     /** ≥ 该值表示「导入的主题」：主题名取自 preferences 的 themes（用 | 分隔） */
     private static final int PRESET_THEME_BASE = 10;
     private static final int TYPE_WAIT = 1004;
-    /** 三种 material 变体的（填充色, 描边色）—— 用于 material 缺图的类型做兜底染色 */
-    private static final int[][] MATERIAL_COLORS = {
-            {0xFFE4E4E4, 0xFF010101},   // light
-            {0xFF526D78, 0xFF010101},   // default
-            {0xFF4F4F4F, 0xFF010101},   // dark
-    };
 
     /** 排查用：打开后每 500 次渲染打一行日志，用来核对 native 到底多久来要一次图标。 */
     private static final boolean DEBUG_STATS = false;
@@ -123,7 +114,7 @@ public final class CursorHooks {
     private volatile ScheduledExecutorService reloadExecutor;
     /** 导入的光标位图缓存：key = 文件名。按字节数做 LRU 上限，避免 system_server 常驻内存无上限。 */
     private final LruCache<String, Bitmap> customCache =
-            new LruCache<String, Bitmap>(CUSTOM_CACHE_BYTES) {
+            new LruCache<>(CUSTOM_CACHE_BYTES) {
                 @Override
                 protected int sizeOf(String key, Bitmap value) {
                     return value.getByteCount();
@@ -131,7 +122,7 @@ public final class CursorHooks {
             };
     /** mask 位图缓存（resId → 已解码位图），避免每次重建都 decode */
     private final LruCache<Integer, Bitmap> maskCache =
-            new LruCache<Integer, Bitmap>(MASK_CACHE_BYTES) {
+            new LruCache<>(MASK_CACHE_BYTES) {
                 @Override
                 protected int sizeOf(Integer key, Bitmap value) {
                     return value.getByteCount();
@@ -376,9 +367,9 @@ public final class CursorHooks {
         if (!hasContent(row, preset)) {
             return null;        // 这个预设下该类型没有可画内容，别白建一张位图再丢掉
         }
-        float scale = Math.max(0.3f, Math.min(3.0f, p.getInt("scale", 100) / 100f));
+        float scale = Math.clamp(p.getInt("scale", 100) / 100f, 0.3f, 3.0f);
         float density = ctx.getResources().getDisplayMetrics().density;
-        int size = Math.max(4, Math.min(MAX_ICON_SIZE, Math.round(24f * density * scale)));
+        int size = Math.clamp(Math.round(24f * density * scale), 4, MAX_ICON_SIZE);
 
         try {
             Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
@@ -489,10 +480,10 @@ public final class CursorHooks {
 
     /** 预设 → mask 列所属的主题下标（CursorIcons.THEMES），非 mask 主题返回 -1。 */
     private static int themeIndexFor(int preset) {
-        switch (preset) {
-            case PRESET_GOOGLEDOT: return 0;
-            default: return -1;
+        if (preset == PRESET_GOOGLEDOT) {
+            return 0;
         }
+        return -1;
     }
 
     /** 该类型在该预设下是否有可画内容（wait 在 AOSP/GoogleDot 下没有矢量层，直接交回平台）。 */
@@ -581,7 +572,7 @@ public final class CursorHooks {
     }
 
     private static float scaleOf(SharedPreferences p) {
-        return Math.max(0.3f, Math.min(3.0f, p.getInt("scale", 100) / 100f));
+        return Math.clamp(p.getInt("scale", 100) / 100f, 0.3f, 3.0f);
     }
 
     /** 当前预设对应的导入主题名（非主题预设返回 null）。 */
@@ -591,7 +582,7 @@ public final class CursorHooks {
         }
         String[] names = p.getString("themes", "").split("\\|");
         int idx = preset - PRESET_THEME_BASE;
-        return (idx >= 0 && idx < names.length && !names[idx].isEmpty()) ? names[idx] : null;
+        return idx < names.length && !names[idx].isEmpty() ? names[idx] : null;
     }
 
     private static void drawLayer(Canvas canvas, Resources res, int resId, int color, Rect bounds) {
@@ -620,10 +611,6 @@ public final class CursorHooks {
             return cached;
         }
         try (ParcelFileDescriptor pfd = module.openRemoteFile(file)) {
-            if (pfd == null) {
-                missingRemote.add(file);    // 不存在也要记下来，否则每次请求都要再走一次 binder
-                return null;
-            }
             try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor())) {
                 Bitmap bmp = BitmapFactory.decodeStream(in);
                 if (bmp != null) {

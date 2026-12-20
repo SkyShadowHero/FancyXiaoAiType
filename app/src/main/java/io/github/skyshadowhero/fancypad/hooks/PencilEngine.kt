@@ -67,21 +67,10 @@ class PencilEngine private constructor(private val j: J) {
         null
     }
 
-    /** 释放引擎内部（`RecognizeFacade.onDestroy`）。 */
-    fun close() {
-        try {
-            j.onDestroy?.invoke(j.facade)
-            L.i("event=pencil_engine_closed")
-        } catch (t: Throwable) {
-            L.w("event=pencil_engine_close_failed msg=${t.message}")
-        }
-    }
-
     /** 反射句柄，构造时一次性解析好，之后每次识别不再做查找。 */
     private class J(
         val facade: Any,
         val recognizeText: Method,
-        val onDestroy: Method?,
         val inkBuilder: Method,
         val inkAddStroke: Method,
         val inkBuild: Method,
@@ -111,10 +100,10 @@ class PencilEngine private constructor(private val j: J) {
 
             val facadeCls = cl.loadClass(CLS_FACADE)
             val inkCls = cl.loadClass(CLS_INK)
-            val inkBuilderCls = cl.loadClass("$CLS_INK\$Builder")
-            val strokeCls = cl.loadClass("$CLS_INK\$Stroke")
-            val strokeBuilderCls = cl.loadClass("$CLS_INK\$Stroke\$Builder")
-            val pointCls = cl.loadClass("$CLS_INK\$Point")
+            val inkBuilderCls = cl.loadClass($$"$$CLS_INK$Builder")
+            val strokeCls = cl.loadClass($$"$$CLS_INK$Stroke")
+            val strokeBuilderCls = cl.loadClass($$"$$CLS_INK$Stroke$Builder")
+            val pointCls = cl.loadClass($$"$$CLS_INK$Point")
 
             // 构造会连带初始化 MultiLineRecognize —— 也就是在这里加载
             // librecognize_interface.touch.so 并吃下 /system_ext/etc/ocr_model.tflite。
@@ -131,7 +120,6 @@ class PencilEngine private constructor(private val j: J) {
                 J(
                     facade = facade,
                     recognizeText = facadeCls.getDeclaredMethod("recognizeText", inkCls),
-                    onDestroy = runCatching { facadeCls.getDeclaredMethod("onDestroy") }.getOrNull(),
                     inkBuilder = inkCls.getDeclaredMethod("builder"),
                     inkAddStroke = inkBuilderCls.getDeclaredMethod("addStroke", strokeCls),
                     inkBuild = inkBuilderCls.getDeclaredMethod("build"),

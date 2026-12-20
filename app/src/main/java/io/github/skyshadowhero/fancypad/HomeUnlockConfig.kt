@@ -25,7 +25,7 @@ object HomeUnlockConfig {
     private const val FILE_NAME = "home_unlock.conf"
 
     /** 桌面侧 native 库要读的文件；写不进去时返回 null（内存目录不可用）。 */
-    fun file(context: Context): File? {
+    fun file(context: Context): File {
         val dir = runCatching {
             context.getExternalMediaDirs().firstOrNull { it != null }
         }.getOrNull() ?: File(
@@ -51,7 +51,7 @@ object HomeUnlockConfig {
         optimize: Boolean,
         entry: Boolean,
     ): Boolean = runCatching {
-        val target = file(context) ?: return false
+        val target = file(context)
         target.parentFile?.mkdirs()
         val unlockValue = if (unlock) 1 else 0
         val optimizeValue = if (optimize) 1 else 0

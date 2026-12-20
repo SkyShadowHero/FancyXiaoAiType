@@ -1,7 +1,6 @@
 package io.github.skyshadowhero.fancypad.hooks
 
-import io.github.skyshadowhero.fancypad.*
-
+import io.github.skyshadowhero.fancypad.hooks.ProcessNames.isSystemProcess
 import java.io.File
 
 /**

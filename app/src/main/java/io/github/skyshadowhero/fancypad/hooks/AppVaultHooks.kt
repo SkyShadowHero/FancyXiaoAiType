@@ -61,8 +61,6 @@ class AppVaultHooks(private val module: XposedInterface) {
             "com.miui.personalassistant.picker.business.home.pages.PickerHomeActivity"
         const val PICKER_FILTER_FRAGMENT_CLASS =
             "com.miui.personalassistant.picker.business.filter.PickerFilterFragment"
-        const val BASIC_FRAGMENT_CLASS =
-            "com.miui.personalassistant.picker.fragment.BasicFragment"
         const val DRAG_HELPER_CLASS = "o9.c"
         const val PHONE_DEVICE_ADAPTER_CLASS =
             "com.miui.personalassistant.device.PhoneDeviceAdapter"
@@ -102,7 +100,7 @@ class AppVaultHooks(private val module: XposedInterface) {
             "com.miui.personalassistant.picker.core.display.transform.DefaultDisplayTransformer"
         const val QUICK_FUNCTION_CARD_TYPE = 16
         const val PAGING_SPAN_SIZE_LOOKUP_CLASS =
-            "com.miui.personalassistant.picker.core.page.BasicPagingListFragment\$d"
+            $$"com.miui.personalassistant.picker.core.page.BasicPagingListFragment$d"
     }
 
     @Volatile
@@ -258,7 +256,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                     val result = chain.proceed()
                     runCatching {
                         if (HookPrefs.homeStackEnabled()) {
-                            val self = chain.getThisObject()
+                            val self = chain.thisObject
                             if (!enabled.getBoolean(self)) {
                                 enabled.setBoolean(self, true)
                                 L.i("event=appvault_stack_unlocked")
@@ -297,7 +295,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                                 )
                                 if (id != 0) {
                                     val target = ctx.resources.getDimensionPixelSize(id)
-                                    val self = chain.getThisObject()
+                                    val self = chain.thisObject
                                     if (target > floatingWidth.getInt(self)) {
                                         floatingWidth.setInt(self, target)
                                         L.i("event=appvault_sheet_width width=$target")
@@ -413,13 +411,13 @@ class AppVaultHooks(private val module: XposedInterface) {
         return CellFields(w, h, content)
     }
 
-    private fun findMethod(cl: ClassLoader, className: String, name: String, param: Class<*>): java.lang.reflect.Method? =
+    private fun findMethod(cl: ClassLoader, className: String, name: String, param: Class<*>): Method? =
         runCatching { cl.loadClass(className).getDeclaredMethod(name, param) }.getOrNull()
 
     private fun hookPreviewResize(
         cl: ClassLoader,
         className: String,
-        method: java.lang.reflect.Method?,
+        method: Method?,
         id: String,
     ) {
         if (method == null) {
@@ -437,7 +435,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                     val result = chain.proceed()
                     runCatching {
                         if (HookPrefs.homeAssistantLayoutFit()) {
-                            halfPreview(chain.getThisObject(), containerField, parentField)
+                            halfPreview(chain.thisObject, containerField, parentField)
                         }
                     }.onFailure { L.e("event=${id}_failed", it) }
                     result
@@ -549,7 +547,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .setId("appvault_pad_orientation")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
-                    val adapter = chain.getThisObject()
+                    val adapter = chain.thisObject
                     val config = chain.getArg(0) as? Configuration
                     if (HookPrefs.homeOptimizeEnabled() &&
                         config != null &&
@@ -697,7 +695,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
-                        val value = sourceField.getInt(chain.getThisObject())
+                        val value = sourceField.getInt(chain.thisObject)
                         if (value in 1..3) pickerOpenSource = value
                     }.onFailure { L.e("event=appvault_picker_source_failed", it) }
                     result
@@ -729,7 +727,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
-                        val value = sourceField.getInt(chain.getThisObject())
+                        val value = sourceField.getInt(chain.thisObject)
                         if (value in 1..3) pickerOpenSource = value
                     }.onFailure { L.e("event=appvault_picker_filter_source_failed", it) }
                     result
@@ -751,7 +749,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     runCatching {
                         val source = findFieldInHierarchy(cls, "mOpenSource")
-                            ?.getInt(chain.getThisObject()) ?: -1
+                            ?.getInt(chain.thisObject) ?: -1
                         val info = chain.getArg(0)
                         if (HookPrefs.homeOptimizeEnabled() && info != null && source != 1) {
                             restoreHostSpans(info, fields)
@@ -884,7 +882,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                     runCatching {
                         if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
                             injectShortcutNavItem(
-                                chain.getThisObject(),
+                                chain.thisObject,
                                 vmField,
                                 getList,
                                 getContentType,
@@ -917,7 +915,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                     val result = chain.proceed()
                     runCatching {
                         if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
-                            appendShortcutPage(chain.getThisObject(), childField, directCtor)
+                            appendShortcutPage(chain.thisObject, childField, directCtor)
                         }
                     }.onFailure { L.e("event=appvault_shortcut_page_failed", it) }
                     result
@@ -941,7 +939,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     runCatching {
                         if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
-                            clearShortcutNavItemMargin(chain.getArgs()[0])
+                            clearShortcutNavItemMargin(chain.args[0])
                         }
                     }.onFailure { L.e("event=appvault_shortcut_entry_gap_failed", it) }
                     chain.proceed()
@@ -1128,7 +1126,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
                         val owner = runCatching {
-                            fragmentField.get(chain.getThisObject())
+                            fragmentField.get(chain.thisObject)
                         }.getOrNull()
                         if (owner != null && owner.javaClass.name == PICKER_SERVICE_DIRECT_FRAGMENT_CLASS) {
                             return@intercept 2

@@ -185,7 +185,7 @@ class ScreenshotHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
-                        shellViews.add(WeakReference(chain.getThisObject()))
+                        shellViews.add(WeakReference(chain.thisObject))
                     }
                     result
                 }
@@ -203,7 +203,7 @@ class ScreenshotHooks(private val module: XposedInterface) {
                     val result = chain.proceed()
                     runCatching {
                         if (HookPrefs.screenshotShellEnabled()) {
-                            injectRotateButton(chain.getThisObject() as? Activity)
+                            injectRotateButton(chain.thisObject as? Activity)
                         }
                     }.onFailure { L.w("event=screenshot_shell_inject_failed msg=${it.message}") }
                     result
@@ -438,7 +438,7 @@ class ScreenshotHooks(private val module: XposedInterface) {
                     if (dcx * dcx + dcy * dcy <= camR2) continue   // 前摄整块不动
                 }
                 val lum = (r + g + b) / 3
-                if (lum < 30 || lum > 210) continue    // 面板/玻璃 与 高光 不动
+                if (lum !in 30..210) continue    // 面板/玻璃 与 高光 不动
                 val f = lum / 103f
                 val nr = (cr * f).toInt().coerceIn(0, 255)
                 val ng = (cg * f).toInt().coerceIn(0, 255)

@@ -77,30 +77,10 @@ fun FloatingKeyboardPage(
                                             },
                                             commitGuard = { uiState.loaded },
                                         )
-                                        SwitchPreference(
-                                            checked = uiState.floatBarUnifiedShadow,
-                                            onCheckedChange = { checked ->
-                                                uiState.floatBarUnifiedShadow = checked
-                                                uiState.save { e ->
-                                                    e.putBoolean(PrefKeys.FLOATBAR_UNIFIED_SHADOW, checked)
-                                                }
-                                            },
-                                            title = "统一自绘阴影",
-                                            summary = "工具栏（含 mini）与候选窗口统一为 " +
-                                                "${PrefKeys.FLOATBAR_UNIFIED_SHADOW_DP.toInt()}dp 模糊、Y 轴 4dp 的自绘阴影",
-                                        )
                                         DpSlider(
                                             title = "阴影",
-                                            summary = if (uiState.floatBarUnifiedShadow) {
-                                                "已由统一自绘阴影接管"
-                                            } else {
-                                                "默认 ${PrefKeys.TOOLBAR_SHADOW_DEFAULT.toInt()}dp"
-                                            },
-                                            value = if (uiState.floatBarUnifiedShadow) {
-                                                PrefKeys.FLOATBAR_UNIFIED_SHADOW_DP
-                                            } else {
-                                                uiState.toolbarShadowDp
-                                            },
+                                            summary = "默认 ${PrefKeys.TOOLBAR_SHADOW_DEFAULT.toInt()}dp",
+                                            value = uiState.toolbarShadowDp,
                                             range = PrefKeys.TOOLBAR_SHADOW_MIN..PrefKeys.TOOLBAR_SHADOW_MAX,
                                             keyPoint = PrefKeys.TOOLBAR_SHADOW_DEFAULT,
                                             onValueChange = { v -> uiState.toolbarShadowDp = v },
@@ -110,7 +90,6 @@ fun FloatingKeyboardPage(
                                                 }
                                             },
                                             commitGuard = { uiState.loaded },
-                                            enabled = !uiState.floatBarUnifiedShadow,
                                         )
                                         DpSlider(
                                             title = "按钮间距",
@@ -210,7 +189,7 @@ fun FloatingKeyboardPage(
                                             commitGuard = { uiState.loaded },
                                         )
                                     }
-                     SmallTitle("候选窗口") 
+                     SmallTitle("候选窗口")
                                 Card {
                                     DpSlider(
                                         title = "圆角",
@@ -328,16 +307,8 @@ fun FloatingKeyboardPage(
                                         )
                                         DpSlider(
                                             title = "阴影",
-                                            summary = if (uiState.floatBarUnifiedShadow) {
-                                                "已由统一自绘阴影接管"
-                                            } else {
-                                                "默认 ${PrefKeys.CAND_WIN_SHADOW_DEFAULT.toInt()}dp"
-                                            },
-                                            value = if (uiState.floatBarUnifiedShadow) {
-                                                PrefKeys.FLOATBAR_UNIFIED_SHADOW_DP
-                                            } else {
-                                                uiState.candWinShadowDp
-                                            },
+                                            summary = "默认 ${PrefKeys.CAND_WIN_SHADOW_DEFAULT.toInt()}dp",
+                                            value = uiState.candWinShadowDp,
                                             range = PrefKeys.TOOLBAR_SHADOW_MIN..PrefKeys.TOOLBAR_SHADOW_MAX,
                                             keyPoint = PrefKeys.CAND_WIN_SHADOW_DEFAULT,
                                             onValueChange = { v -> uiState.candWinShadowDp = v },
@@ -347,7 +318,6 @@ fun FloatingKeyboardPage(
                                                 }
                                             },
                                             commitGuard = { uiState.loaded },
-                                            enabled = !uiState.floatBarUnifiedShadow,
                                         )
                                         DpSlider(
                                             title = "候选横间距",

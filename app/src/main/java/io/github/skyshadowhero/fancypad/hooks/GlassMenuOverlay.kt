@@ -5,10 +5,8 @@ import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -23,8 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -37,11 +35,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.Painter
@@ -51,14 +49,14 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -71,9 +69,6 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.skyshadowhero.fancypad.L
-import io.github.skyshadowhero.fancypad.hooks.Diag
-import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
-import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
@@ -89,6 +84,8 @@ import top.yukonga.miuix.kmp.theme.LocalDisplayCutoutFixEnabled
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.utils.MiuixIndication
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
 
 /**
  * 右键菜单的宿主：**直接跑 Miuix 自己的下拉菜单组件**，不是照着画。
@@ -205,9 +202,6 @@ internal class GlassMenuOverlay(private val hostView: View) {
 
     /** 宿主窗口还在不在。深浅模式切换会让 Activity 重建，旧实例随之失效。 */
     val alive: Boolean get() = !destroyed
-
-    /** 首次 open 的 showing=true 还没落到 Compose 上（见 [open] 的 post）。 */
-    val opening: Boolean get() = openPending && !destroyed
 
     /** 光标处（屏幕坐标）弹出菜单。 */
     fun open(x: Float, y: Float, list: List<Entry>): Boolean =
@@ -350,12 +344,10 @@ internal class GlassMenuOverlay(private val hostView: View) {
         layout.gravity = Gravity.TOP or Gravity.START
         layout.x = 0
         layout.y = 0
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // 铺满整块屏（含状态栏/挖孔），安全区由 GlassPopupSurface 自己按 inset 让开
-            layout.fitInsetsTypes = 0
-            layout.layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        }
+        // 铺满整块屏（含状态栏/挖孔），安全区由 GlassPopupSurface 自己按 inset 让开
+        layout.fitInsetsTypes = 0
+        layout.layoutInDisplayCutoutMode =
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
 
         view.setContent { MenuContent(this) }
         val added = runCatching { wm.addView(view, layout) }
@@ -393,19 +385,19 @@ internal class GlassMenuOverlay(private val hostView: View) {
      * 少一个就是 `IllegalStateException: ComposeView requires a ViewTreeLifecycleOwner`。
      */
     private class MenuLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
-        private val registry = LifecycleRegistry(this)
         private val savedState = SavedStateRegistryController.create(this)
-        override val lifecycle: Lifecycle get() = registry
+        override val lifecycle: Lifecycle
+            field = LifecycleRegistry(this)
         override val savedStateRegistry: SavedStateRegistry get() = savedState.savedStateRegistry
         override val viewModelStore: ViewModelStore = ViewModelStore()
 
         fun resume() {
             savedState.performRestore(null)
-            registry.currentState = Lifecycle.State.RESUMED
+            lifecycle.currentState = Lifecycle.State.RESUMED
         }
 
         fun destroy() {
-            runCatching { registry.currentState = Lifecycle.State.DESTROYED }
+            runCatching { this@MenuLifecycleOwner.lifecycle.currentState = Lifecycle.State.DESTROYED }
             runCatching { viewModelStore.clear() }
         }
     }
@@ -624,13 +616,12 @@ private class DecorBackdrop(private val decor: View) : Backdrop {
 }
 
 /** 用宿主窗口的一次性截图构造玻璃背景（AppMenu 用；避免 WebView 每帧重画导致整页闪）。 */
-internal fun windowSnapshotBackdrop(bitmap: Bitmap, width: Int, height: Int): Backdrop =
-    StaticBackdrop(bitmap.asImageBitmap(), IntSize(width, height))
+internal fun windowSnapshotBackdrop(bitmap: Bitmap): Backdrop =
+    StaticBackdrop(bitmap.asImageBitmap())
 
 /** 宿主窗口的静态快照（PixelCopy 一次），作为玻璃面板的背景采样。 */
 private class StaticBackdrop(
     private val image: ImageBitmap,
-    private val windowSize: IntSize,
 ) : Backdrop {
 
     override val isCoordinatesDependent: Boolean get() = false

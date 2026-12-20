@@ -702,7 +702,7 @@ class AppMenuHooks(private val module: XposedInterface) {
                 return
             }
             delivered = true
-            onReady(result?.let { windowSnapshotBackdrop(it, width, height) })
+            onReady(result?.let { windowSnapshotBackdrop(it) })
         }
         runCatching {
             PixelCopy.request(

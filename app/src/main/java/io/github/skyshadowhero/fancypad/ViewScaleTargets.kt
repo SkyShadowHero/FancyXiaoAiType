@@ -33,7 +33,7 @@ object ViewScaleTargets {
                 val f = File(path)
                 if (!f.isFile) continue
                 f.readText()
-            } catch (t: Throwable) {
+            } catch (_: Throwable) {
                 continue
             }
             try {
@@ -43,7 +43,7 @@ object ViewScaleTargets {
                     val pkg = pkgArray.optJSONObject(i)?.optString("attr").orEmpty()
                     if (pkg.isNotEmpty()) result.add(pkg)
                 }
-            } catch (t: Throwable) {
+            } catch (_: Throwable) {
                 // 单个文件坏掉不影响另一份
             }
         }

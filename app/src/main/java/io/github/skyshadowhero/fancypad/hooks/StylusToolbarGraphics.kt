@@ -1,7 +1,5 @@
 package io.github.skyshadowhero.fancypad.hooks
 
-import io.github.skyshadowhero.fancypad.*
-
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
@@ -13,6 +11,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import androidx.core.graphics.PathParser
 import kotlin.math.roundToInt
+import androidx.core.graphics.withTranslation
 
 /** 面板图标种类。所有图形都在运行时绘制，不能依赖模块 APK 的资源 ID。 */
 internal enum class StylusToolbarIcon { UNDO, REDO, SPACE, BACKSPACE, GEAR, KEYBOARD }
@@ -158,7 +157,7 @@ internal object StylusToolbarDrawables {
             else -> error("$icon is not a standalone toolbar icon")
         }
 
-    fun enter(context: Context, colors: StylusToolbarPalette): Drawable = PathDrawable(
+    fun enter(context: Context): Drawable = PathDrawable(
         density = context.resources.displayMetrics.density,
         viewportWidth = 86f,
         viewportHeight = 32f,
@@ -208,16 +207,15 @@ internal object StylusToolbarDrawables {
         override fun draw(canvas: Canvas) {
             val b = bounds
             if (b.isEmpty || viewportWidth <= 0f || viewportHeight <= 0f) return
-            val save = canvas.save()
-            canvas.translate(b.left.toFloat(), b.top.toFloat())
-            canvas.scale(b.width() / viewportWidth, b.height() / viewportHeight)
-            paint.colorFilter = drawableColorFilter
-            for (layer in layers) {
-                paint.color = layer.color
-                paint.alpha = Color.alpha(layer.color) * drawableAlpha / 255
-                canvas.drawPath(layer.path, paint)
+            canvas.withTranslation(b.left.toFloat(), b.top.toFloat()) {
+                canvas.scale(b.width() / viewportWidth, b.height() / viewportHeight)
+                paint.colorFilter = drawableColorFilter
+                for (layer in layers) {
+                    paint.color = layer.color
+                    paint.alpha = Color.alpha(layer.color) * drawableAlpha / 255
+                    canvas.drawPath(layer.path, paint)
+                }
             }
-            canvas.restoreToCount(save)
         }
 
         override fun setAlpha(alpha: Int) {

@@ -139,15 +139,9 @@ object PrefKeys {
     const val FLOATBAR_CORNER_MAX = 48f
     const val FLOATBAR_CORNER_DEFAULT = 16f
 
-    /** 工具栏（展开态与 mini）和候选窗口使用同一套自绘阴影（默认关闭）。 */
-    const val FLOATBAR_UNIFIED_SHADOW = "floatbar_unified_shadow"
-
-    /** 随手写面板 `setShadowLayer` 的模糊半径为 14dp。 */
-    const val FLOATBAR_UNIFIED_SHADOW_DP = 14f
-
     // ---- 工具栏 ----
 
-    /** 工具栏独立阴影（dip）；仅在 [FLOATBAR_UNIFIED_SHADOW] 关闭时使用。 */
+    /** 工具栏独立阴影（dip）。 */
     const val TOOLBAR_SHADOW_DP = "toolbar_shadow_dp"
 
     /** 按钮间距（dip），默认 20dp */
@@ -200,7 +194,7 @@ object PrefKeys {
     /** 拼音行下边距（dip），默认 8dp */
     const val CAND_WIN_PINYIN_BOTTOM_DP = "candwin_pinyin_bottom_dp"
 
-    /** 候选窗口独立阴影（dip）；仅在 [FLOATBAR_UNIFIED_SHADOW] 关闭时使用。 */
+    /** 候选窗口独立阴影（dip）。 */
     const val CAND_WIN_SHADOW_DP = "candwin_shadow_dp"
 
     /** 候选词之间的间距（dip），默认 22dp */
@@ -667,15 +661,6 @@ object PrefKeys {
     /** 一镜到底总开关（默认关闭）。 */
     const val HYPER_VIEW_SCALE_ENABLED = "hyper_view_scale_enabled"
 
-    /**
-     * 已适配一镜到底、且**已知在小米配置表里**的应用（逗号分隔）。
-     *
-     * 只用于设置页展示与「没加进 LSPosed 作用域」的提示，Hook 侧不按它过滤 ——
-     * 真正的白名单在系统那份 `view_scale_config.json` 里，系统不下发 `viewScaleInfo`
-     * 时 App 侧自己就会早退。
-     */
-    const val HYPER_VIEW_SCALE_APPS = "hyper_view_scale_apps"
-
     // ==================================================================
     // FancyPad：随手写（触控笔手写）
     //
@@ -745,8 +730,7 @@ object PrefKeys {
      * 在 Kotlin 里是 Long 字面量）。`@JvmField` 让 Java 侧照样能写成
      * `PrefKeys.STYLUS_INK_COLOR_DEFAULT`。
      */
-    @JvmField
-    val STYLUS_INK_COLOR_DEFAULT = 0xFF3482FF.toInt()
+    const val STYLUS_INK_COLOR_DEFAULT = 0xFF3482FF.toInt()
 
     /**
      * 笔迹线宽（**px**，不是 dp）。

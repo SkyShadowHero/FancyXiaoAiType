@@ -198,7 +198,7 @@ public final class EmbeddingRatioHooks {
                     L.INSTANCE.w("event=embedding_ratio_bounds_invalid min=" + min + " max=" + max);
                     return chain.proceed();
                 }
-                int clamped = Math.max(min, Math.min(max, pos));
+                int clamped = Math.clamp(max, min, pos);
                 if (snapLogs.incrementAndGet() <= 6) {
                     L.INSTANCE.i("event=embedding_ratio_no_snap raw=" + pos + " clamped=" + clamped
                             + " min=" + min + " max=" + max);
@@ -304,7 +304,7 @@ public final class EmbeddingRatioHooks {
     }
 
     private boolean packageMatches(Object pkg) {
-        return pkg instanceof String && appPkg != null && appPkg.equals(pkg);
+        return appPkg != null && appPkg.equals(pkg);
     }
 
     /** 保留系统原有的全屏展开结果，只把正常区间量化到 35% / 50% / 65%。 */
@@ -407,13 +407,12 @@ public final class EmbeddingRatioHooks {
             Object attrsArg = chain.getArg(2);
             Object verticalArg = chain.getArg(3);
             Object reversedArg = chain.getArg(4);
-            if (!(boundsArg instanceof Rect) || !(widthArg instanceof Integer)
+            if (!(boundsArg instanceof Rect bounds) || !(widthArg instanceof Integer)
                     || !(verticalArg instanceof Boolean) || !(reversedArg instanceof Boolean)
                     || !isSystemDefaultDraggable(attrsArg)) {
                 return original;
             }
 
-            Rect bounds = (Rect) boundsArg;
             int dividerWidth = (Integer) widthArg;
             boolean vertical = (Boolean) verticalArg;
             boolean reversed = (Boolean) reversedArg;

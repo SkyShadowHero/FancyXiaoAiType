@@ -9,7 +9,6 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.Region
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
@@ -33,6 +32,7 @@ import java.util.WeakHashMap
 import java.lang.reflect.Proxy
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import androidx.core.view.isVisible
 
 /**
  * 随手写操作面板 —— **一比一还原搜狗输入法的「随手写工具箱」**。
@@ -186,10 +186,10 @@ class StylusToolbar {
 
     // ---- 窗口可触摸区域（ViewTreeObserver.InternalInsetsInfo 是 @hide，走反射）----
     private val insetsInfoClass: Class<*> by lazy {
-        Class.forName("android.view.ViewTreeObserver\$InternalInsetsInfo")
+        Class.forName($$"android.view.ViewTreeObserver$InternalInsetsInfo")
     }
     private val insetsListenerClass: Class<*> by lazy {
-        Class.forName("android.view.ViewTreeObserver\$OnComputeInternalInsetsListener")
+        Class.forName($$"android.view.ViewTreeObserver$OnComputeInternalInsetsListener")
     }
     private val insetsListener: Any by lazy {
         Proxy.newProxyInstance(
@@ -457,15 +457,6 @@ class StylusToolbar {
             screenY >= loc[1] && screenY < loc[1] + p.height
     }
 
-    /** 面板矩形（屏幕坐标），诊断用。 */
-    fun panelScreenRect(): Rect? {
-        val p = panel ?: return null
-        if (!isShowing || p.width <= 0) return null
-        val loc = IntArray(2)
-        p.getLocationOnScreen(loc)
-        return Rect(loc[0], loc[1], loc[0] + p.width, loc[1] + p.height)
-    }
-
     /**
      * 把一笔**笔事件**交给面板（手写会话期间笔事件不经过 View 树，必须自己转一份）。
      *
@@ -625,7 +616,7 @@ class StylusToolbar {
         sendText = send
 
         val enterIcon = ImageView(ctx).apply {
-            setImageDrawable(StylusToolbarDrawables.enter(ctx, colors))
+            setImageDrawable(StylusToolbarDrawables.enter(ctx))
             visibility = View.GONE
             isClickable = false
         }
@@ -757,7 +748,7 @@ class StylusToolbar {
         handle?.setImageDrawable(
             StylusToolbarDrawables.handle(ctx, pressed = pointerActive && pressedAction == null, colors),
         )
-        sendImage?.setImageDrawable(StylusToolbarDrawables.enter(ctx, colors))
+        sendImage?.setImageDrawable(StylusToolbarDrawables.enter(ctx))
         sendText?.apply {
             setTextColor(colors.sendText)
             background = sendPill(colors) { value ->
@@ -825,7 +816,7 @@ class StylusToolbar {
         for (i in 0 until decor.childCount) {
             val child = decor.getChildAt(i)
             if (child === overlay) continue
-            if (child.visibility == View.VISIBLE) {
+            if (child.isVisible) {
                 child.visibility = View.INVISIBLE
                 if (hiddenChildren.none { it === child }) hiddenChildren.add(child)
             }
@@ -857,7 +848,6 @@ class StylusToolbar {
         // INVISIBLE 只是不画，WindowManager 的触摸通道仍在；透明窗口会继续截走面板点击。
         // 必须同时把真实窗口设成 NOT_TOUCHABLE。w2.p 重写 LayoutParams 后本方法还会被再次调用。
         view.visibility = View.INVISIBLE
-        UnifiedFloatingShadow.setHostSuppressed(view, true)
         if (params != null && params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0) {
             params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             updateKeyboardPopupLayout(view, params)
@@ -877,7 +867,6 @@ class StylusToolbar {
                     updateKeyboardPopupLayout(view, params)
                 }
                 view.visibility = state.visibility
-                UnifiedFloatingShadow.setHostSuppressed(view, false)
             }
         }
         hiddenKeyboardPopupWindows.clear()
@@ -975,11 +964,10 @@ class StylusToolbar {
         val d = r.resources.displayMetrics.density
         val insetX = (20f * d).roundToInt()
         val insetBottom = (28f * d).roundToInt()
-        val minX = insetX
-        val maxX = (r.width - insetX - p.width).coerceAtLeast(minX)
+        val maxX = (r.width - insetX - p.width).coerceAtLeast(insetX)
         val minY = 0
         val maxY = (r.height - insetBottom - p.height).coerceAtLeast(minY)
-        return intArrayOf(minX, maxX, minY, maxY)
+        return intArrayOf(insetX, maxX, minY, maxY)
     }
 
     private fun applyPosition(x: Int, y: Int) {
@@ -1005,7 +993,6 @@ class StylusToolbar {
     }
 
     private fun savePosition() {
-        val p = panel ?: return
         val (minX, maxX, minY, maxY) = bounds()
         val (left, top) = currentMargin()
         val w = (maxX - minX).coerceAtLeast(1)
@@ -1072,7 +1059,7 @@ class StylusToolbar {
         }
 
         for (view in actionViews(action)) {
-            val active = view.visibility == View.VISIBLE
+            val active = view.isVisible
             animateFeedback(view, if (active) tint else Color.TRANSPARENT, immediate)
 
             val floated = action == Action.SETTINGS || action == Action.KEYBOARD
@@ -1262,7 +1249,7 @@ class StylusToolbar {
                         dragging = true
                         dragTo(dx, dy)
                     }
-                } else if (dragging) {
+                } else {
                     dragTo(ev.rawX - downRawX, ev.rawY - downRawY)
                 }
             }

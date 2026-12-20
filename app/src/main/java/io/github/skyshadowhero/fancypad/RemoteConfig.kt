@@ -1,6 +1,5 @@
 package io.github.skyshadowhero.fancypad
 
-import android.content.Context
 import android.content.SharedPreferences
 import android.os.ParcelFileDescriptor
 import io.github.libxposed.service.HookedTarget
@@ -27,7 +26,7 @@ object RemoteConfig {
     @Volatile
     var onServiceReady: (() -> Unit)? = null
 
-    fun init(context: Context) {
+    fun init() {
         if (registered) return
         registered = true
         try {
@@ -149,7 +148,7 @@ object RemoteConfig {
     /** 读一个 Remote File；不存在返回 null。 */
     fun openRemoteFile(name: String): ParcelFileDescriptor? = try {
         service?.openRemoteFile(name)
-    } catch (t: Throwable) {
+    } catch (_: Throwable) {
         null
     }
 
@@ -162,18 +161,9 @@ object RemoteConfig {
         }
     }
 
-    /**
-     * 供「重试连接」使用：清掉已缓存的服务引用，让下次检测重新走绑定流程。
-     * 框架服务偶发绑定较慢或被系统回收，用户手动重试比让用户重启应用体验更好。
-     */
-    fun reset() {
-        service = null
-        L.i("event=service_reset")
-    }
-
     /** 统一写入口，异常不外抛。 */
     /** service 未就绪时把写入排队，绑定成功后补写，避免「开关自己关掉」。 */
-    private val pendingWrites = java.util.concurrent.CopyOnWriteArrayList<(android.content.SharedPreferences.Editor) -> Unit>()
+    private val pendingWrites = java.util.concurrent.CopyOnWriteArrayList<(SharedPreferences.Editor) -> Unit>()
 
     fun edit(block: (SharedPreferences.Editor) -> Unit): Boolean = try {
         val p = prefs()

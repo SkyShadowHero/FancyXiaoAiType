@@ -24,6 +24,7 @@ import android.widget.FrameLayout;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -222,12 +223,12 @@ public final class CaptionHooks {
     /** 调 {@link #frameworkMenuClickListener} 时冒充「关闭」按钮用的哑 View（只用到它的 id）。 */
     private View closeProxyView;
     /** 框架按钮 id → key 的对照表：普通小窗菜单与 OS4 多分屏顶栏菜单共用。 */
-    private volatile Map<Integer, String> idToKey = new HashMap<>();
+    private final Map<Integer, String> idToKey = new HashMap<>();
 
     /** 当前进程里的 id→key 快照（诊断用：把 setSelectedPos 的 id 翻成名字）。 */
     private static volatile Map<Integer, String> sIdToKey = new HashMap<>();
     /** 多分屏顶栏菜单单独一份（同一批 id，语义不同，见 {@link #MULTI_SPLIT_BUTTONS}）。 */
-    private volatile Map<Integer, String> multiSplitIdToKey = new HashMap<>();
+    private final Map<Integer, String> multiSplitIdToKey = new HashMap<>();
 
     public CaptionHooks(XposedInterface module) {
         this.module = module;
@@ -535,10 +536,9 @@ public final class CaptionHooks {
     /** 按钮条快照：`id[是否选中]` 列表，排查「当前状态到底标在哪个按钮上」。 */
     private static String dumpBar(Object container) {
         Object group = container instanceof ViewGroup ? container : readField(container, "mCaptionButtonContainer");
-        if (!(group instanceof ViewGroup)) {
+        if (!(group instanceof ViewGroup bar)) {
             return "n/a";
         }
-        ViewGroup bar = (ViewGroup) group;
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < bar.getChildCount(); i++) {
             View c = bar.getChildAt(i);
@@ -552,10 +552,9 @@ public final class CaptionHooks {
 
     private static void hideSelectedStateButtons(Object container) {
         Object group = readField(container, "mCaptionButtonContainer");
-        if (!(group instanceof ViewGroup)) {
+        if (!(group instanceof ViewGroup bar)) {
             return;
         }
-        ViewGroup bar = (ViewGroup) group;
         for (int i = bar.getChildCount() - 1; i >= 0; i--) {
             View wrapper = bar.getChildAt(i);
             // 每个按钮外面还包了一层 MiuiCaptionFrameLayout（之前直接判子 View 的
@@ -572,8 +571,7 @@ public final class CaptionHooks {
         if (view.isSelected()) {
             return true;
         }
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
+        if (view instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
                 View child = group.getChildAt(i);
                 if (child != null && containsSelected(child)) {
@@ -682,9 +680,7 @@ public final class CaptionHooks {
             params.put(child, child.getLayoutParams());
         }
         List<View> sorted = new ArrayList<>(children);
-        sorted.sort((a, b) -> Integer.compare(
-                CaptionButtons.indexOfKey(order, keyOf(a, idToKey)),
-                CaptionButtons.indexOfKey(order, keyOf(b, idToKey))));
+        sorted.sort(Comparator.comparingInt(a -> CaptionButtons.indexOfKey(order, keyOf(a, idToKey))));
         boolean changed = false;
         for (int i = 0; i < count; i++) {
             if (sorted.get(i) != children.get(i)) {
@@ -895,8 +891,7 @@ public final class CaptionHooks {
         if (pressSelectorId != 0) {
             button.setBackgroundResource(pressSelectorId);
         }
-        if (frameworkListener instanceof View.OnClickListener) {
-            View.OnClickListener own = (View.OnClickListener) frameworkListener;
+        if (frameworkListener instanceof View.OnClickListener own) {
             button.setOnClickListener(own);
             button.setTag(LISTENER_TAG_KEY, own);
         }
@@ -933,8 +928,7 @@ public final class CaptionHooks {
     private static ViewGroup.MarginLayoutParams oneSlotParams(ViewGroup bar) {
         for (int i = 0; i < bar.getChildCount(); i++) {
             ViewGroup.LayoutParams lp = bar.getChildAt(i).getLayoutParams();
-            if (lp instanceof ViewGroup.MarginLayoutParams) {
-                ViewGroup.MarginLayoutParams src = (ViewGroup.MarginLayoutParams) lp;
+            if (lp instanceof ViewGroup.MarginLayoutParams src) {
                 if (src.width > 0) {
                     ViewGroup.MarginLayoutParams copy =
                             new ViewGroup.MarginLayoutParams(src.width, src.height);
@@ -1115,8 +1109,7 @@ public final class CaptionHooks {
                                 .append(" h=").append(child.getHeight())
                                 .append(" x=").append(child.getLeft())
                                 .append(" y=").append(child.getTop());
-                        if (child instanceof ViewGroup) {
-                            ViewGroup group = (ViewGroup) child;
+                        if (child instanceof ViewGroup group) {
                             sb.append(" kids=").append(group.getChildCount());
                             for (int j = 0; j < group.getChildCount(); j++) {
                                 View leaf = group.getChildAt(j);
@@ -1135,8 +1128,7 @@ public final class CaptionHooks {
                                 // 按钮里真正画图标的是再下一层（MultipleSplitTopMenuButton /
                                 // MiuiCaptionStateButton 都是 FrameLayout，setIcon 往里面 addView）。
                                 // 「图标消失」要看这层的背景与尺寸。
-                                if (leaf instanceof ViewGroup) {
-                                    ViewGroup lvg = (ViewGroup) leaf;
+                                if (leaf instanceof ViewGroup lvg) {
                                     for (int k = 0; k < lvg.getChildCount(); k++) {
                                         View glyph = lvg.getChildAt(k);
                                         Drawable gbg = glyph.getBackground();
@@ -1182,10 +1174,9 @@ public final class CaptionHooks {
                     .intercept(chain -> {
                         try {
                             if (HookPrefs.captionEnabled()
-                                    && chain.getArg(0) instanceof ViewGroup
+                                    && chain.getArg(0) instanceof ViewGroup container
                                     && chain.getArg(1) instanceof Integer
                                     && chain.getArg(3) instanceof Integer) {
-                                ViewGroup container = (ViewGroup) chain.getArg(0);
                                 ViewGroup bar = findTaggedBar(container);
                                 if (bar != null && bar.getChildCount() > 0) {
                                     int originalX = (Integer) chain.getArg(1);
@@ -1266,8 +1257,7 @@ public final class CaptionHooks {
                                         // 正确做法：left 左移半个差值，right = left + 新宽度 ——
                                         // 窗口中心仍是 calculateTopMenuPos 算出来的 stage 中心。
                                         Object bounds = readField(chain.getThisObject(), "mTopMenuBounds");
-                                        if (bounds instanceof Rect) {
-                                            Rect rect = (Rect) bounds;
+                                        if (bounds instanceof Rect rect) {
                                             int oldWidth = rect.width();
                                             if (oldWidth != width) {
                                                 int dx = (width - oldWidth) / 2;
@@ -1391,8 +1381,7 @@ public final class CaptionHooks {
         if (root instanceof ViewGroup && root.getTag(BAR_TAG_KEY) == BAR_TAG_VALUE) {
             return (ViewGroup) root;
         }
-        if (root instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) root;
+        if (root instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
                 ViewGroup found = findTaggedBar(group.getChildAt(i));
                 if (found != null) {
@@ -1408,8 +1397,7 @@ public final class CaptionHooks {
         int width = bar.getPaddingLeft() + bar.getPaddingRight();
         for (int i = 0; i < bar.getChildCount(); i++) {
             ViewGroup.LayoutParams lp = bar.getChildAt(i).getLayoutParams();
-            if (lp instanceof ViewGroup.MarginLayoutParams) {
-                ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+            if (lp instanceof ViewGroup.MarginLayoutParams mlp) {
                 if (mlp.width > 0) {
                     width += mlp.width + mlp.leftMargin + mlp.rightMargin;
                 }
@@ -1486,7 +1474,12 @@ public final class CaptionHooks {
      * <p>「彻底关闭」的 forceStopPackage 按包名杀进程，而同一 app 的多个窗口共用进程，
      * 还有别的窗口时就该退化为只摘当前 task。SystemUI 进程持有 REAL_GET_TASKS，
      * {@code getRunningTasks} 能拿到完整列表；失败则保守返回 false（回到杀进程原行为）。
+     *
+     * <p>这里没有非废弃的公开替代：{@code getAppTasks} 只返回调用方自己的 task，
+     * 而反射 {@code IActivityTaskManager} 会触发 「Accessing internal APIs via reflection」
+     * 的 lint 报错（1462）。SystemUI 是特权进程，保留该调用并局部抑制警告。
      */
+    @SuppressWarnings("deprecation")
     private static boolean hasOtherTask(Context ctx, String pkg, int currentTaskId) {
         try {
             ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
@@ -1594,10 +1587,9 @@ public final class CaptionHooks {
     }
 
     private static View firstChildOf(Object view) {
-        if (!(view instanceof ViewGroup)) {
+        if (!(view instanceof ViewGroup group)) {
             return null;
         }
-        ViewGroup group = (ViewGroup) view;
         return group.getChildCount() == 0 ? null : group.getChildAt(0);
     }
 

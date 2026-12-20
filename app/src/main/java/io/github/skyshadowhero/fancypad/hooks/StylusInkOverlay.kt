@@ -194,13 +194,4 @@ internal class StylusInkOverlay {
      */
     fun windowOffset(): IntArray? = if (synced) windowLoc else null
 
-    /** 画布尺寸（诊断用）。 */
-    fun canvasSize(): String {
-        val v = inkView ?: return "none"
-        return "${v.width}x${v.height}"
-    }
-
-    /** 书写区信息（诊断用）。 */
-    fun regionInfo(): String =
-        if (synced) "top=${windowLoc[1]} size=${regionW}x$regionH" else "未同步"
 }
