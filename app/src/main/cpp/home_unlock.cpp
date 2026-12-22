@@ -105,6 +105,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #define TAG "FancyPadHome"
@@ -636,11 +637,15 @@ bool ensure_patched_locked() {
         }
     }
 
-    g_libapp_base = base;
-    g_active_count = count;
-    publish_patch_state_locked();
-    LOGI("libapp patched: base=%p sites=%d", reinterpret_cast<void*>(base), count);
-    return count > 0;
+    if (count > 0) {
+        g_libapp_base = base;
+        g_active_count = count;
+        publish_patch_state_locked();
+        LOGI("libapp patched: base=%p sites=%d", reinterpret_cast<void*>(base), count);
+        return true;
+    }
+    LOGW("libapp found at %p but no site patched, will retry", reinterpret_cast<void*>(base));
+    return false;
 }
 
 // ---------------- 引擎库 GOT hook（事件驱动补丁维护）----------------
@@ -963,7 +968,7 @@ int hook_munmap(void* addr, size_t len) {
 
 void maybe_patch_after_load() {
     if (t_hook_depth > 0) return;
-    if (!g_active) return;
+    if (!__atomic_load_n(&g_active, __ATOMIC_ACQUIRE)) return;
     if (__atomic_load_n(&g_patched, __ATOMIC_ACQUIRE)) return;
     ++t_hook_depth;
     ensure_ready();
@@ -1008,7 +1013,7 @@ void* hook_android_dlopen_ext(const char* filename, int flags, const void* extin
 // 所有「需要重新确认补丁状态」的事件统一走这里：装 GOT hook + 找 libapp 打补丁
 // （已定位则只校验/重打）。
 void ensure_ready() {
-    if (!g_active) return;
+    if (!__atomic_load_n(&g_active, __ATOMIC_ACQUIRE)) return;
     pthread_mutex_lock(&g_patch_mutex);
     const bool hooks = install_flutter_hooks_locked();
     const bool patched = ensure_patched_locked();
@@ -1018,32 +1023,138 @@ void ensure_ready() {
     (void)patched;
 }
 
+enum FlagLoadResult {
+    kFlagsUnavailable = 0,  // 文件读不到（开机早期 CE 存储还没挂载 / 用户未解锁）
+    kFlagsActive = 1,       // 已读到且至少一个开关打开
+    kFlagsOff = -1,         // 文件读到了，但两个开关都关
+};
+
+// 读取开关文件并激活；返回 FlagLoadResult。
+//
+// 关键：开机早期 com.miui.home 进程可能比 /storage/emulated/0（用户解锁后的
+// CE 存储）更早就起来了，此时 read_flag_file 会失败。旧实现在第一次调用时
+// 就把 started 钉死，导致这次失败之后所有后续通知都早退 —— 表现就是
+// 「每次重启都要再重启一次系统桌面才生效」（手动重启桌面时存储已挂载）。
+// 所以这里失败时**不**缓存失败态，由重试线程/后续事件反复调用直到读到开关。
+// 文件读一次很便宜，不会刷日志。
+int ensure_flags_loaded() {
+    if (__atomic_load_n(&g_active, __ATOMIC_ACQUIRE)) return kFlagsActive;
+    pthread_mutex_lock(&g_patch_mutex);
+    int result = __atomic_load_n(&g_active, __ATOMIC_ACQUIRE) ? kFlagsActive
+                                                             : kFlagsUnavailable;
+    if (result != kFlagsActive) {
+        Flags flags = {false, false, 0};
+        const int found = read_flag_file(&flags);
+        if (found && (flags.unlock || flags.optimize)) {
+            g_flags = flags;
+            __atomic_store_n(&g_active, true, __ATOMIC_RELEASE);
+            result = kFlagsActive;
+            LOGI("switches on: unlock=%d optimize=%d variant=%d, patching on load events",
+                 flags.unlock, flags.optimize, flags.optimizeVariant);
+        } else if (found) {
+            result = kFlagsOff;
+            static int off_logs = 0;
+            if (off_logs < 2) {
+                ++off_logs;
+                LOGI("switches off (unlock=%d optimize=%d), skip", flags.unlock, flags.optimize);
+            }
+        } else {
+            result = kFlagsUnavailable;
+            static int wait_logs = 0;
+            if (wait_logs < 4) {
+                ++wait_logs;
+                LOGI("switches file unavailable, will retry");
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_patch_mutex);
+    return result;
+}
+
+// 补丁是否已经完成：开关已激活、libapp 已定位并打过补丁、引擎库 GOT hook 也装好。
+// 调用方不要持有 g_patch_mutex。
+bool patch_ready() {
+    pthread_mutex_lock(&g_patch_mutex);
+    const bool ok = __atomic_load_n(&g_active, __ATOMIC_ACQUIRE) &&
+                    g_libapp_base != 0 && g_hooks_installed;
+    pthread_mutex_unlock(&g_patch_mutex);
+    return ok;
+}
+
+// 开机早期 native_init 可能在用户解锁前、或 Flutter 引擎库映射前就执行了。
+// com.miui.home 的 APK 没有 classes.dex，LSPosed 的 Java 模块不会注入这个进程
+// （HomeHooks / onHomeReady 实际不会被调用），所以不能依赖 Java 生命周期回调；
+// 这里用一个后台线程在启动阶段补几次：先等开关文件可读（用户解锁/存储挂载），
+// 激活后再等 libapp 映射并完成打补丁，完成后线程自行退出，不是常驻轮询。
+//
+// 等开关文件期间不设硬超时：用户可能开机后在锁屏停很久才解锁，而每秒一次
+// open 失败的开销可以忽略（不持 wakelock，息屏休眠时线程自然停住）。
+constexpr int kRetryPatchAttempts = 30;   // 开关可读后再等引擎/libapp 30 秒
+
+void* retry_thread_main(void*) {
+    int patch_attempts = 0;
+    int waits = 0;
+    for (;;) {
+        // 前 30 秒每秒试一次，之后降频到 5 秒一次
+        const long sleep_ms = waits < 30 ? 1000 : 5000;
+        struct timespec ts = {sleep_ms / 1000, (sleep_ms % 1000) * 1000000L};
+        nanosleep(&ts, nullptr);
+        ++waits;
+
+        const int st = ensure_flags_loaded();
+        if (st == kFlagsOff) {
+            LOGI("retry: switches off, stop");
+            return nullptr;
+        }
+        if (st == kFlagsUnavailable) continue;
+
+        ensure_ready();
+        if (patch_ready()) {
+            LOGI("retry: ready (waits=%d)", waits);
+            return nullptr;
+        }
+        if (++patch_attempts >= kRetryPatchAttempts) {
+            LOGW("retry: give up after %d active attempts", patch_attempts);
+            return nullptr;
+        }
+    }
+}
+
+void start_retry_thread() {
+    static int retry_started = 0;
+    if (__atomic_exchange_n(&retry_started, 1, __ATOMIC_SEQ_CST)) return;
+    pthread_t tid;
+    if (pthread_create(&tid, nullptr, retry_thread_main, nullptr) != 0) {
+        __atomic_store_n(&retry_started, 0, __ATOMIC_SEQ_CST);
+        LOGW("retry: pthread_create failed");
+        return;
+    }
+    pthread_detach(tid);
+    LOGI("retry: thread started");
+}
+
 void start_once() {
     // native_init 由 HyperOS Runtime native 模块加载器调用；模块里 __attribute__((constructor))
-    // 在同样路径下不会执行（旧 hover 方案已证实），这里只作为兜底，并防重入。
-    static int started = 0;
-    if (__atomic_exchange_n(&started, 1, __ATOMIC_SEQ_CST)) return;
-
+    // 在同样路径下不会执行（旧 hover 方案已证实），这里只作为兜底，可重复进入。
     if (!is_home_process()) {
-        LOGI("not com.miui.home process, skip");
+        static int not_home_logged = 0;
+        if (!__atomic_exchange_n(&not_home_logged, 1, __ATOMIC_SEQ_CST)) {
+            LOGI("not com.miui.home process, skip");
+        }
         return;
     }
 
-    Flags flags = {false, false, 0};
-    int found = read_flag_file(&flags);
-    if (!found || (!flags.unlock && !flags.optimize)) {
-        LOGI("switches off (file=%d unlock=%d optimize=%d), skip", found, flags.unlock,
-             flags.optimize);
+    const int st = ensure_flags_loaded();
+    if (st == kFlagsOff) return;
+    if (st == kFlagsUnavailable) {
+        start_retry_thread();
         return;
     }
-    g_flags = flags;
-    g_active = true;
-    LOGI("switches on: unlock=%d optimize=%d variant=%d, patching on load events",
-         flags.unlock, flags.optimize, flags.optimizeVariant);
 
     // 立即尝试一次：若此时引擎库 / libapp.so 已经映射，直接装 hook 并打补丁；
-    // 否则等 Launcher 生命周期通知或引擎库加载事件，不轮询。
+    // 否则交给后台重试线程等引擎/libapp 就绪。
     ensure_ready();
+    if (!patch_ready()) start_retry_thread();
 }
 
 }  // namespace
@@ -1057,13 +1168,14 @@ extern "C" __attribute__((visibility("default"))) void* native_init(void* /*entr
     return nullptr;
 }
 
-// Launcher onCreate/onResume 通知：此时 libhyper_os_flutter.so 肯定已经映射，
-// 装 GOT hook 并补一次补丁（幂等）。
+// Launcher onCreate/onResume 以及用户解锁广播通知：此时 libhyper_os_flutter.so
+// 肯定已经映射、CE 存储也已可用，装 GOT hook 并补一次补丁（幂等）。
+// 开机早期开关文件可能还读不到，所以每次通知都会重新尝试激活。
 extern "C" __attribute__((visibility("default")))
 void Java_io_github_skyshadowhero_fancypad_hooks_HomeNativeBridge_onHomeReady(
     JNIEnv* /*env*/, jclass /*clazz*/) {
     start_once();
-    if (!g_active) return;
+    if (!__atomic_load_n(&g_active, __ATOMIC_ACQUIRE)) return;
     LOGI("home_ready notified");
     ensure_ready();
 }
