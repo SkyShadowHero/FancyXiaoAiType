@@ -194,10 +194,8 @@ class AppUiState {
     // res/xml/method.xml 里没有 android:supportsStylusHandwriting="true"，
     // 系统因此从不把手写会话交给它。
     var stylusEnabled by mutableStateOf(false)
-    var stylusToolbarEnabled by mutableStateOf(false)
 
-    // ---- 笔迹显示（画布挂在框架的手写窗口里，满宽一条横带、跟着落笔点走）----
-    var stylusInkEnabled by mutableStateOf(false)
+    // ---- 笔迹样式（主开关打开时，笔迹与操作工具栏始终启用）----
     var stylusInkColor by mutableIntStateOf(PrefKeys.STYLUS_INK_COLOR_DEFAULT)
     var stylusInkWidthPx by mutableStateOf(PrefKeys.STYLUS_INK_WIDTH_DEFAULT)
     var stylusGestureEnabled by mutableStateOf(false)
@@ -683,15 +681,10 @@ private fun loadConfigInto(uiState: AppUiState) {
     // ---- 随手写（默认关闭：实验功能，不改变输入法默认行为）----
     uiState.stylusEnabled = p.runCatching { getBoolean(PrefKeys.STYLUS_ENABLED, false) }
         .getOrDefault(false)
-    uiState.stylusToolbarEnabled = p.runCatching {
-        getBoolean(PrefKeys.STYLUS_TOOLBAR_ENABLED, false)
-    }.getOrDefault(false)
     uiState.stylusWhitelist = p.runCatching { getBoolean(PrefKeys.STYLUS_WHITELIST, false) }
         .getOrDefault(false)
 
-    // ---- 笔迹显示 ----
-    uiState.stylusInkEnabled = p.runCatching { getBoolean(PrefKeys.STYLUS_INK_ENABLED, false) }
-        .getOrDefault(false)
+    // ---- 笔迹样式 ----
     uiState.stylusInkColor = p.runCatching {
         getInt(PrefKeys.STYLUS_INK_COLOR, PrefKeys.STYLUS_INK_COLOR_DEFAULT)
     }.getOrDefault(PrefKeys.STYLUS_INK_COLOR_DEFAULT)

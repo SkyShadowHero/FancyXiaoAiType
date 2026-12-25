@@ -17,6 +17,8 @@ import android.text.InputType
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.DeleteGesture
 import android.view.inputmethod.EditorInfo
@@ -300,6 +302,7 @@ class StylusImeHooks(private val module: XposedModule) {
         hookPhysicalKeyboardExit()
         hookKeyboardPopupWindow(cl)
         hookPopupWindows()
+        hookImeExtraWindows()
         return true
     }
 
@@ -325,6 +328,7 @@ class StylusImeHooks(private val module: XposedModule) {
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
                     val result = chain.proceed()
+                    (chain.thisObject as? InputMethodService)?.let { imeInstance = it }
                     if (!installed) {
                         runCatching { install(cl) }
                             .onSuccess { L.i("event=stylus_ime_bootstrap installed=$it") }
@@ -366,6 +370,43 @@ class StylusImeHooks(private val module: XposedModule) {
             L.i("event=stylus_popup_window_hooked")
         } catch (t: Throwable) {
             L.w("event=stylus_popup_window_hook_failed msg=${t.message}")
+        }
+    }
+
+    /**
+     * 兜底捕获输入法进程里所有新增的附加窗口（连接实体键盘时的工具栏、Compose Popup …）。
+     *
+     * 这些窗口既不是 IME decor 的子 View，也不是 `PopupWindow`，而且混淆名随输入法版本变化
+     * （旧版 `w2.p`、新版 `k84`），按类名 hook 会随升级失效 —— 真机表现就是随手写工具栏
+     * 与连接键盘的工具栏一起出现。这里统一从 `WindowManagerImpl.addView` 登记，
+     * 随手写期间由 [StylusToolbar] 隐藏、退出时按原状态还原。
+     */
+    private fun hookImeExtraWindows() {
+        try {
+            val wm = Class.forName("android.view.WindowManagerImpl")
+            val addView = wm.getDeclaredMethod(
+                "addView",
+                View::class.java,
+                WindowManager.LayoutParams::class.java,
+            )
+            module.hook(addView)
+                .setId("stylus_ime_extra_windows")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val view = chain.getArg(0) as? View
+                    val lp = chain.getArg(1) as? WindowManager.LayoutParams
+                    val ime = imeInstance
+                    if (view != null && lp != null && ime != null &&
+                        toolbar.isExtraImeWindow(view, lp, ime)
+                    ) {
+                        toolbar.trackKeyboardPopupWindow(view)
+                    }
+                    result
+                }
+            L.i("event=stylus_ime_extra_windows_hooked")
+        } catch (t: Throwable) {
+            L.w("event=stylus_ime_extra_windows_hook_failed msg=${t.message}")
         }
     }
 
@@ -547,6 +588,9 @@ class StylusImeHooks(private val module: XposedModule) {
     /**
      * 悬浮键盘右下角工具栏是独立的 Compose Popup（不属于 IME decorView）。
      * 登记它的宿主 View，随手写工具栏显示时才能同步隐藏，避免两套工具栏同时出现。
+     *
+     * 这里按旧版混淆名 `w2.p` 挂钩；输入法升级后类名会变，所以另由
+     * [hookImeExtraWindows] 从 `WindowManager.addView` 兜底覆盖新版工具栏。
      */
     private fun hookKeyboardPopupWindow(cl: ClassLoader) {
         try {
@@ -892,15 +936,11 @@ class StylusImeHooks(private val module: XposedModule) {
                                     return@post
                                 }
                                 runCatching {
-                                    if (HookPrefs.stylusToolbarEnabled()) {
-                                        toolbar.show(ime, info ?: ime.currentInputEditorInfo)
-                                        toolbar.refreshKeyboardContent()
-                                        // 键盘重建后输入法可能把悬浮小键盘重新显示出来，
-                                        // 这里补一次隐藏，否则随手写期间它会重新冒出来。
-                                        setFloatingKeyboardHidden(ime, true)
-                                    } else {
-                                        exitStylusMode("toolbar_disabled")
-                                    }
+                                    toolbar.show(ime, info ?: ime.currentInputEditorInfo)
+                                    toolbar.refreshKeyboardContent()
+                                    // 键盘重建后输入法可能把悬浮小键盘重新显示出来，
+                                    // 这里补一次隐藏，否则随手写期间它会重新冒出来。
+                                    setFloatingKeyboardHidden(ime, true)
                                 }
                             }
                         } else if (toolbar.isShowing) {
@@ -1150,7 +1190,7 @@ class StylusImeHooks(private val module: XposedModule) {
         canvasX: Float,
         canvasY: Float,
     ) {
-        if (HookPrefs.stylusInkEnabled()) ink.view?.addPoint(canvasX, canvasY, ACTION_MOVE)
+        ink.view?.addPoint(canvasX, canvasY, ACTION_MOVE)
         synchronized(stateLock) {
             current?.add(PencilEngine.Pt(rawX, rawY, ACTION_MOVE, time))
         }
@@ -1261,7 +1301,7 @@ class StylusImeHooks(private val module: XposedModule) {
             maxDist <= tapSlop(ime) &&
             idleBeforeStroke >= TAP_IDLE_MS
 
-        if (HookPrefs.stylusInkEnabled() && !isTap) {
+        if (!isTap) {
             ink.view?.addPoint(canvasX, canvasY, action)
         }
 
@@ -2074,12 +2114,8 @@ class StylusImeHooks(private val module: XposedModule) {
         // ★ 这里**不** requestHideSelf：那会让 IME 窗口的 token 当场作废，
         //   挂在上面的面板变成画得出来但点不动的僵尸。键盘由面板盖住（INVISIBLE），
         //   IME 窗口继续作为宿主；随手写状态下由 onComputeInsets 上报零占用高度。
-        if (HookPrefs.stylusInkEnabled()) {
-            runCatching { ink.attach(ime) }
-                .onFailure { L.e("event=stylus_ink_attach_exception", it) }
-        } else {
-            ink.clear()
-        }
+        runCatching { ink.attach(ime) }
+            .onFailure { L.e("event=stylus_ink_attach_exception", it) }
 
         val costMs = (System.nanoTime() - t0) / 1_000_000
         L.i("event=stylus_session_begin ink=${ink.isAttached} cost=${costMs}ms")
@@ -2180,10 +2216,6 @@ class StylusImeHooks(private val module: XposedModule) {
             runCatching { ime.currentInputConnection }.getOrNull() == null
         ) {
             L.i("event=stylus_mode_enter_skipped reason=no_active_input")
-            return
-        }
-        if (!HookPrefs.stylusToolbarEnabled()) {
-            if (stylusMode || toolbar.isShowing) exitStylusMode("toolbar_disabled")
             return
         }
         // 先置状态再挂面板：show() 里触发的 insets / 布局回调应当已经看到随手写态。

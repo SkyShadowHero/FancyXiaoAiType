@@ -110,12 +110,8 @@ public final class HookPrefs {
     private static volatile boolean fileManagerMenuIcons = PrefKeys.FILEMGR_MENU_ICONS_DEFAULT;
     /** 随手写总开关（system_server 与 com.xiaomi.type 两个进程都读）。 */
     private static volatile boolean stylusEnabled = false;
-    /** 是否显示随手写操作工具栏；关闭不影响识别。 */
-    private static volatile boolean stylusToolbarEnabled = false;
     /** 让小爱进入随手写白名单；由用户显式开启。 */
     private static volatile boolean stylusWhitelist = false;
-    /** 是否显示笔迹（输入法进程的画布用）。 */
-    private static volatile boolean stylusInkEnabled = false;
     /** 书写手势总开关（圈选选中 / 划掉删除 / 尖尖插入 / 折线换行 / 短竖线连接·拆分）。 */
     private static volatile boolean stylusGestureEnabled = false;
     /** 笔迹颜色（ARGB）。 */
@@ -366,15 +362,7 @@ public final class HookPrefs {
         } catch (Throwable ignored) {
         }
         try {
-            stylusToolbarEnabled = p.getBoolean(PrefKeys.STYLUS_TOOLBAR_ENABLED, false);
-        } catch (Throwable ignored) {
-        }
-        try {
             stylusWhitelist = p.getBoolean(PrefKeys.STYLUS_WHITELIST, false);
-        } catch (Throwable ignored) {
-        }
-        try {
-            stylusInkEnabled = p.getBoolean(PrefKeys.STYLUS_INK_ENABLED, false);
         } catch (Throwable ignored) {
         }
         try {
@@ -579,11 +567,6 @@ public final class HookPrefs {
         }
     }
 
-    public static boolean stylusToolbarEnabled() {
-        return stylusToolbarEnabled;
-    }
-
-
     /**
      * 让小爱进入随手写白名单（system_server 侧两个「声明」hook）。
      *
@@ -595,11 +578,6 @@ public final class HookPrefs {
     }
 
     // ---- 随手写 · 笔迹显示（输入法进程的画布读这些） ----
-
-    /** 是否显示笔迹。 */
-    public static boolean stylusInkEnabled() {
-        return stylusInkEnabled;
-    }
 
     /** 书写手势是否开启。 */
     public static boolean stylusGestureEnabled() {

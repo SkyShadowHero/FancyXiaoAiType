@@ -257,6 +257,9 @@ class StylusToolbar {
         hideKeyboardPopupWindows()
         // 悬浮键盘本体 / 悬浮候选条是独立 PopupWindow，decor 遍历不到，单独藏。
         suppressKnownPopupWindows()
+        // 连接实体键盘时输入法还会挂出独立的工具栏窗口（Compose Popup 等），
+        // 既不挂在 decor 下也不是 PopupWindow；按窗口类型统一再兜一层，避免两套工具栏同时出现。
+        hideExtraImeWindows(ime)
         if (r.parent !== decor) {
             uninstallInsetsListener(r)
             runCatching { (r.parent as? ViewGroup)?.removeView(r) }
@@ -348,12 +351,14 @@ class StylusToolbar {
     /** 换输入框 / 键盘重建之后重新藏一次（新挂上来的 View 是可见的）。 */
     fun refreshKeyboardContent() {
         val r = root ?: return
-        val decor = runCatching { ime?.window?.window?.decorView as? ViewGroup }.getOrNull() ?: return
+        val ime = ime ?: return
+        val decor = runCatching { ime.window?.window?.decorView as? ViewGroup }.getOrNull() ?: return
         if (r.parent === decor) {
             hideKeyboardContent(decor, r)
             hideKeyboardPopupWindows()
             suppressKnownPopupWindows()
-            ime?.let { makeImeWindowTouchable(it, r) }
+            hideExtraImeWindows(ime)
+            makeImeWindowTouchable(ime, r)
         }
     }
 
@@ -390,6 +395,61 @@ class StylusToolbar {
             })
         }
         if (suppressKeyboardPopups) suppressPopupWindow(popup)
+    }
+
+    /**
+     * 扫描本进程已添加的所有窗口，把输入法额外的工具栏/弹窗一并登记并隐藏。
+     *
+     * 连接实体键盘时小爱的工具栏是独立窗口（Compose Popup，版本不同混淆名也会变，
+     * 如 `w2.p` / `k84`），既不在 IME decor 里也不是 `PopupWindow`。按窗口类型兜底，
+     * 就不必追着输入法版本号改类名；退出随手写时由 [restoreKeyboardPopupWindows] 统一还原。
+     */
+    fun hideExtraImeWindows(ime: InputMethodService) {
+        val views = runCatching {
+            val wmg = Class.forName("android.view.WindowManagerGlobal")
+                .getMethod("getInstance")
+                .invoke(null) ?: return@runCatching null
+            val field = wmg.javaClass.getDeclaredField("mViews")
+            field.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            (field.get(wmg) as? List<View>)?.toList()
+        }.onFailure { L.w("event=stylus_extra_windows_scan_failed msg=${it.message}") }
+            .getOrNull() ?: return
+        for (view in views) {
+            val lp = keyboardPopupLayoutParams(view) ?: continue
+            if (isExtraImeWindow(view, lp, ime)) {
+                trackKeyboardPopupWindow(view)
+            }
+        }
+    }
+
+    /**
+     * 只认输入法自己的附加窗口：排除 IME 主窗口（面板的宿主）与框架手写窗口（笔迹画布的宿主）。
+     *
+     * 由 [StylusImeHooks] 的 `WindowManagerImpl.addView` Hook 在窗口新建时调用，
+     * 也由 [hideExtraImeWindows] 对已存在的窗口调用。
+     */
+    fun isExtraImeWindow(
+        view: View,
+        lp: WindowManager.LayoutParams,
+        ime: InputMethodService,
+    ): Boolean {
+        if (lp.type !in EXTRA_IME_WINDOW_TYPES) return false
+        if (view === runCatching { ime.window?.window?.decorView?.rootView }.getOrNull()) return false
+        if (view === runCatching { ime.stylusHandwritingWindow?.decorView?.rootView }.getOrNull()) return false
+        if (containsInkView(view)) return false
+        return true
+    }
+
+    /** 保险：绝不能把挂着我们笔迹画布的窗口当成「键盘工具栏」藏掉。 */
+    private fun containsInkView(view: View): Boolean {
+        if (view.javaClass.name == INK_VIEW_CLASS) return true
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                if (containsInkView(view.getChildAt(i))) return true
+            }
+        }
+        return false
     }
 
     /**
@@ -1379,6 +1439,17 @@ class StylusToolbar {
 
     private companion object {
         const val PREFS = "fancypad_stylus_toolbar"
+
+        /** 随手写期间需要一并隐藏的输入法附加窗口类型（不含我们自己的笔迹画布窗口）。 */
+        val EXTRA_IME_WINDOW_TYPES = intArrayOf(
+            WindowManager.LayoutParams.TYPE_INPUT_METHOD,
+            2012, // TYPE_INPUT_METHOD_SUBPANEL（@hide）
+            WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+            WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL,
+            WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG,
+        )
+
+        const val INK_VIEW_CLASS = "io.github.skyshadowhero.fancypad.hooks.StylusInkView"
 
         /** InternalInsetsInfo.TOUCHABLE_INSETS_REGION */
         const val TOUCHABLE_INSETS_REGION = 3

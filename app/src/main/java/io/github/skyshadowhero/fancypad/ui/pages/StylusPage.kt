@@ -43,11 +43,10 @@ import io.github.skyshadowhero.fancypad.ui.state.hex
  * 页面三组：
  *
  * **一、随手写本身**（输入法进程，作用域 `com.xiaomi.type`）
- * - [PrefKeys.STYLUS_ENABLED]：笔迹要不要真的处理（补 AOSP 的四个 stylus 回调）
- * - [PrefKeys.STYLUS_TOOLBAR_ENABLED]：是否显示可拖动操作工具栏
+ * - [PrefKeys.STYLUS_ENABLED]：总开关，打开后笔迹与可拖动操作工具栏一并强制启用
+ *   （补 AOSP 的四个 stylus 回调 + 搜狗样式工具栏 + 笔迹画布）
  *
- * **二、笔迹显示**（同一进程，纯附加能力：关掉只影响看得见与否，不影响识别）
- * - [PrefKeys.STYLUS_INK_ENABLED]：画不画笔迹
+ * **二、笔迹样式**（同一进程）
  * - [PrefKeys.STYLUS_INK_COLOR] / [PrefKeys.STYLUS_INK_WIDTH_PX]：颜色与粗细（px）
  *
  * 书写区就是**整屏**（屏幕宽 × 高，不给用户调）：写哪儿都有笔迹。
@@ -98,84 +97,59 @@ fun StylusPage(
         item {
             VerticalReveal(visible = uiState.stylusEnabled) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                     SmallTitle("操作工具栏") 
-                                    Card {
-                                        SwitchPreference(
-                                            checked = uiState.stylusToolbarEnabled,
-                                            onCheckedChange = { checked ->
-                                                uiState.stylusToolbarEnabled = checked
-                                                uiState.save { e ->
-                                                    e.putBoolean(PrefKeys.STYLUS_TOOLBAR_ENABLED, checked)
-                                                }
-                                            },
-                                            title = "显示操作工具栏",
-                                            summary = "可拖动；提供撤回、重做、空格、退格、发送和键盘按钮",
-                                        )
-                                    }
-                     SmallTitle("笔迹显示") 
-                                    Card {
-                                        SwitchPreference(
-                                            checked = uiState.stylusInkEnabled,
-                                            onCheckedChange = { checked ->
-                                                uiState.stylusInkEnabled = checked
-                                                uiState.save { e -> e.putBoolean(PrefKeys.STYLUS_INK_ENABLED, checked) }
-                                            },
-                                            title = "显示笔迹",
-                                            summary = "实时画线；关闭则只看得到识别结果",
-                                        )
-                                        VerticalReveal(visible = uiState.stylusInkEnabled) {
-                                            Column {
-                                                DpSlider(
-                                                    title = "笔迹粗细",
-                                                    summary = "默认 ${PrefKeys.STYLUS_INK_WIDTH_DEFAULT.toInt()} 像素",
-                                                    value = uiState.stylusInkWidthPx,
-                                                    range = PrefKeys.STYLUS_INK_WIDTH_MIN..PrefKeys.STYLUS_INK_WIDTH_MAX,
-                                                    keyPoint = PrefKeys.STYLUS_INK_WIDTH_DEFAULT,
-                                                    unit = "px",
-                                                    onValueChange = { v -> uiState.stylusInkWidthPx = v },
-                                                    onCommit = {
-                                                        uiState.save { e ->
-                                                            e.putFloat(
-                                                                PrefKeys.STYLUS_INK_WIDTH_PX,
-                                                                uiState.stylusInkWidthPx,
-                                                            )
-                                                        }
-                                                    },
-                                                    commitGuard = { uiState.loaded },
-                                                    stepDp = 1f,
-                                                )
-                                                InkColorSection(uiState)
-                                            }
-                                        }
-                                    }
-                     SmallTitle("书写手势") 
-                                    Card {
-                                        SwitchPreference(
-                                            checked = uiState.stylusGestureEnabled,
-                                            onCheckedChange = { checked ->
-                                                uiState.stylusGestureEnabled = checked
-                                                uiState.save { e -> e.putBoolean(PrefKeys.STYLUS_GESTURE_ENABLED, checked) }
-                                            },
-                                            title = "书写手势",
-                                            summary = "仅保留：圈选＝选中，划掉＝删除",
-                                        )
-                                    }
-                     SmallTitle("系统侧配合") 
-                                    Card {
-                                        SwitchPreference(
-                                            checked = uiState.stylusWhitelist,
-                                            onCheckedChange = { checked ->
-                                                uiState.stylusWhitelist = checked
-                                                uiState.save { e -> e.putBoolean(PrefKeys.STYLUS_WHITELIST, checked) }
-                                            },
-                                            title = "让小爱进入随手写白名单",
-                                            summary = if (uiState.stylusWhitelist) {
-                                                "系统已把小爱当作支持随手写的输入法，重启生效"
-                                            } else {
-                                                "⚠ 关闭后系统设置里的随手写会打不开，重启生效"
-                                            },
-                                        )
-                                    }
+                SmallTitle("笔迹样式")
+                Card {
+                    Column {
+                        DpSlider(
+                            title = "笔迹粗细",
+                            summary = "默认 ${PrefKeys.STYLUS_INK_WIDTH_DEFAULT.toInt()} 像素",
+                            value = uiState.stylusInkWidthPx,
+                            range = PrefKeys.STYLUS_INK_WIDTH_MIN..PrefKeys.STYLUS_INK_WIDTH_MAX,
+                            keyPoint = PrefKeys.STYLUS_INK_WIDTH_DEFAULT,
+                            unit = "px",
+                            onValueChange = { v -> uiState.stylusInkWidthPx = v },
+                            onCommit = {
+                                uiState.save { e ->
+                                    e.putFloat(
+                                        PrefKeys.STYLUS_INK_WIDTH_PX,
+                                        uiState.stylusInkWidthPx,
+                                    )
+                                }
+                            },
+                            commitGuard = { uiState.loaded },
+                            stepDp = 1f,
+                        )
+                        InkColorSection(uiState)
+                    }
+                }
+                SmallTitle("书写手势")
+                Card {
+                    SwitchPreference(
+                        checked = uiState.stylusGestureEnabled,
+                        onCheckedChange = { checked ->
+                            uiState.stylusGestureEnabled = checked
+                            uiState.save { e -> e.putBoolean(PrefKeys.STYLUS_GESTURE_ENABLED, checked) }
+                        },
+                        title = "书写手势",
+                        summary = "圈选＝选中，划掉＝删除，尖角＝插入，折线＝换行，短竖线＝连接/拆分",
+                    )
+                }
+                SmallTitle("系统侧配合")
+                Card {
+                    SwitchPreference(
+                        checked = uiState.stylusWhitelist,
+                        onCheckedChange = { checked ->
+                            uiState.stylusWhitelist = checked
+                            uiState.save { e -> e.putBoolean(PrefKeys.STYLUS_WHITELIST, checked) }
+                        },
+                        title = "让小爱进入随手写白名单",
+                        summary = if (uiState.stylusWhitelist) {
+                            "系统已把小爱当作支持随手写的输入法，重启生效"
+                        } else {
+                            "⚠ 关闭后系统设置里的随手写会打不开，重启生效"
+                        },
+                    )
+                }
                 }
             }
         }

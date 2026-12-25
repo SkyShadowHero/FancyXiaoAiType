@@ -682,9 +682,6 @@ object PrefKeys {
     /** 随手写**总开关**（默认关闭：属于实验功能，默认不改变输入法任何行为） */
     const val STYLUS_ENABLED = "stylus_enabled"
 
-    /** 是否显示搜狗样式的可拖动操作工具栏（默认关闭）；关闭不影响识别与文字上屏。 */
-    const val STYLUS_TOOLBAR_ENABLED = "stylus_toolbar_enabled"
-
     /**
      * **让小爱进入系统的「随手写白名单」**（默认关闭）。
      *
@@ -710,9 +707,6 @@ object PrefKeys {
     // 窗口本身看不见，**可见的只有容器里那一条横带** ——
     // 所以「书写区域高度」是那条带子的高度，不是窗口高度。
     // ==================================================================
-
-    /** 是否显示笔迹（默认关闭）。 */
-    const val STYLUS_INK_ENABLED = "stylus_ink_enabled"
 
     /**
      * 笔迹颜色（ARGB int）。
