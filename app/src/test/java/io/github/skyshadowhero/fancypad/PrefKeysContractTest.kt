@@ -1,6 +1,7 @@
 package io.github.skyshadowhero.fancypad
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -122,6 +123,13 @@ class PrefKeysContractTest {
             "stylus_ink_width",
             PrefKeys.STYLUS_INK_WIDTH_MIN, PrefKeys.STYLUS_INK_WIDTH_DEFAULT, PrefKeys.STYLUS_INK_WIDTH_MAX,
         ),
+        // 负一屏小组件缩放
+        Range(
+            "home_widget_zoom",
+            PrefKeys.HOME_WIDGET_ZOOM_MIN,
+            PrefKeys.HOME_WIDGET_ZOOM_DEFAULT,
+            PrefKeys.HOME_WIDGET_ZOOM_MAX,
+        ),
     )
 
     @Test
@@ -179,5 +187,16 @@ class PrefKeysContractTest {
         )
         assertTrue("默认顺序里有重复 key", keys.size == keys.distinct().size)
         assertEquals("默认顺序与按钮集合不一致", known, keys.toSet())
+    }
+
+    @Test
+    fun homeNegativeScreenDefaultsMatchPolicy() {
+        assertFalse(PrefKeys.HOME_UNLOCK_ENABLED_DEFAULT)
+        assertFalse(PrefKeys.HOME_ENTRY_ENABLED_DEFAULT)
+        assertFalse(PrefKeys.HOME_OPTIMIZE_ENABLED_DEFAULT)
+        assertFalse(PrefKeys.HOME_STACK_ENABLED_DEFAULT)
+        assertFalse(PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT)
+        // Gated by master switch homeUnlockEnabled
+        assertTrue(PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT)
     }
 }

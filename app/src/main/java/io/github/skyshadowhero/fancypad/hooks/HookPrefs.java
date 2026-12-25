@@ -82,6 +82,8 @@ public final class HookPrefs {
             PrefKeys.SCREENSHOT_SHELL_ENABLED_DEFAULT;
     /** 带壳截图的后盖颜色（ARGB）。 */
     private static volatile int screenshotShellColor = PrefKeys.SCREENSHOT_SHELL_COLOR_DEFAULT;
+    /** 「解锁平板负一屏」总开关（智能助理所有子开关受此门控）。 */
+    private static volatile boolean homeUnlockEnabled = PrefKeys.HOME_UNLOCK_ENABLED_DEFAULT;
     /** 平板端负一屏优化总开关（系统桌面与智能助理共用）。 */
     private static volatile boolean homeOptimizeEnabled = PrefKeys.HOME_OPTIMIZE_ENABLED_DEFAULT;
     /** 负一屏小部件堆叠解锁开关（智能助理进程读取）。 */
@@ -285,6 +287,11 @@ public final class HookPrefs {
             screenshotShellColor = p.getInt(
                     PrefKeys.SCREENSHOT_SHELL_COLOR,
                     PrefKeys.SCREENSHOT_SHELL_COLOR_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            homeUnlockEnabled = p.getBoolean(
+                    PrefKeys.HOME_UNLOCK_ENABLED, PrefKeys.HOME_UNLOCK_ENABLED_DEFAULT);
         } catch (Throwable ignored) {
         }
         try {
@@ -657,26 +664,40 @@ public final class HookPrefs {
 
     // ---- 平板端负一屏优化（智能助理小部件） ----
 
+    /** 负一屏子开关统一门控在「解锁平板负一屏」总开关之下。 */
+    public static boolean homeUnlockEnabled() {
+        return homeUnlockEnabled;
+    }
+
     public static boolean homeOptimizeEnabled() {
-        return homeOptimizeEnabled;
+        return homeUnlockEnabled && homeOptimizeEnabled;
     }
 
     public static boolean homeStackEnabled() {
-        return homeStackEnabled;
+        return homeUnlockEnabled && homeStackEnabled;
     }
 
     public static boolean homeShortcutEntryEnabled() {
-        return homeShortcutEntryEnabled;
+        return homeUnlockEnabled && homeShortcutEntryEnabled;
     }
 
     public static boolean homeAssistantLayoutFit() {
-        return homeAssistantLayoutFit;
+        return homeUnlockEnabled && homeAssistantLayoutFit;
     }
 
     /** 小部件缩放（%），夹在 UI 同款区间内。 */
     public static float homeWidgetZoomPercent() {
-        return Math.max(PrefKeys.HOME_WIDGET_ZOOM_MIN,
-                Math.min(PrefKeys.HOME_WIDGET_ZOOM_MAX, homeWidgetZoomPercent));
+        return Math.clamp(
+                homeWidgetZoomPercent,
+                PrefKeys.HOME_WIDGET_ZOOM_MIN,
+                PrefKeys.HOME_WIDGET_ZOOM_MAX);
+    }
+
+    /**
+     * 智能助理低频自愈刷新：非阻塞触发后台重读偏好，避免热点路径卡 binder。
+     */
+    public static void refreshAppVault(XposedInterface module) {
+        refreshIfStale(module, 2000L);
     }
 
     /** 右键菜单显示的操作（逗号分隔）。 */
