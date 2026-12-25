@@ -60,8 +60,8 @@ fun DesktopPage(
             HomeUnlockConfig.write(
                 context,
                 uiState.homeUnlockEnabled,
-                uiState.homeOptimizeEnabled,
-                uiState.homeEntryEnabled,
+                uiState.homeUnlockEnabled && uiState.homeOptimizeEnabled,
+                uiState.homeUnlockEnabled && uiState.homeEntryEnabled,
             )
         }
     }
@@ -89,8 +89,8 @@ fun DesktopPage(
                         HomeUnlockConfig.write(
                             context,
                             checked,
-                            uiState.homeOptimizeEnabled,
-                            uiState.homeEntryEnabled,
+                            checked && uiState.homeOptimizeEnabled,
+                            checked && uiState.homeEntryEnabled,
                         )
                     },
                     title = "解锁平板负一屏",
@@ -107,8 +107,8 @@ fun DesktopPage(
                         HomeUnlockConfig.write(
                             context,
                             uiState.homeUnlockEnabled,
-                            uiState.homeOptimizeEnabled,
-                            checked,
+                            uiState.homeUnlockEnabled && uiState.homeOptimizeEnabled,
+                            uiState.homeUnlockEnabled && checked,
                         )
                     },
                     title = "解锁负一屏入口",
@@ -124,8 +124,8 @@ fun DesktopPage(
                         HomeUnlockConfig.write(
                             context,
                             uiState.homeUnlockEnabled,
-                            checked,
-                            uiState.homeEntryEnabled,
+                            uiState.homeUnlockEnabled && checked,
+                            uiState.homeUnlockEnabled && uiState.homeEntryEnabled,
                         )
                     },
                     title = "平板端负一屏优化",

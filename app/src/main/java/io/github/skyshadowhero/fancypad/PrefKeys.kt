@@ -808,7 +808,12 @@ object PrefKeys {
     const val HOME_SHORTCUT_ENTRY_ENABLED = "home_shortcut_entry_enabled"
     const val HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT = false
 
-    /** 「适配手机版智能助理布局」：放宽负一屏底部弹层的手机宽度（默认开）。 */
+    /**
+     * 「适配手机版智能助理布局」：放宽负一屏底部弹层的手机宽度（默认开）。
+     *
+     * 手机版智能助理在平板上原生会放大且错位，因此开启「解锁平板负一屏」后默认启用；
+     * 该开关在 `HookPrefs` 中受 `homeUnlockEnabled` 总开关门控，总开关关闭或读不到偏好时自动关闭。
+     */
     const val HOME_ASSISTANT_LAYOUT_FIT = "home_assistant_layout_fit"
     const val HOME_ASSISTANT_LAYOUT_FIT_DEFAULT = true
 

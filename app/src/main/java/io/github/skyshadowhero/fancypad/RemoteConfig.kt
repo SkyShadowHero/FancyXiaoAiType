@@ -32,17 +32,17 @@ object RemoteConfig {
         try {
             XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
                 override fun onServiceBind(s: XposedService) {
-        // 补写 service 未就绪期间被排队的设置
-        runCatching {
-            val p = prefs() ?: return@runCatching
-            while (pendingWrites.isNotEmpty()) {
-                val block = pendingWrites.removeAt(0)
-                val e = p.edit()
-                block(e)
-                e.apply()
-            }
-        }
                     service = s
+                    // 补写 service 未就绪期间被排队的设置
+                    runCatching {
+                        val p = prefs() ?: return@runCatching
+                        while (pendingWrites.isNotEmpty()) {
+                            val block = pendingWrites.removeAt(0)
+                            val e = p.edit()
+                            block(e)
+                            e.apply()
+                        }
+                    }
                     L.i("event=service_bound framework=${s.frameworkName} version=${s.frameworkVersion}")
                     onServiceReady?.invoke()
                 }
