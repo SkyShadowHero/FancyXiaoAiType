@@ -91,6 +91,9 @@ public final class HookPrefs {
     /** 负一屏「快捷功能」入口解锁开关（智能助理进程读取）。 */
     private static volatile boolean homeShortcutEntryEnabled =
             PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT;
+    /** 手机版小部件解锁开关（智能助理进程读取）。 */
+    private static volatile boolean homePhoneWidgetsEnabled =
+            PrefKeys.HOME_PHONE_WIDGETS_ENABLED_DEFAULT;
     /** 手机版智能助理布局适配开关（智能助理进程读取）。 */
     private static volatile boolean homeAssistantLayoutFit =
             PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT;
@@ -304,6 +307,12 @@ public final class HookPrefs {
             homeShortcutEntryEnabled = p.getBoolean(
                     PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED,
                     PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            homePhoneWidgetsEnabled = p.getBoolean(
+                    PrefKeys.HOME_PHONE_WIDGETS_ENABLED,
+                    PrefKeys.HOME_PHONE_WIDGETS_ENABLED_DEFAULT);
         } catch (Throwable ignored) {
         }
         try {
@@ -642,7 +651,7 @@ public final class HookPrefs {
 
     // ---- 平板端负一屏优化（智能助理小部件） ----
 
-    /** 负一屏子开关统一门控在「解锁平板负一屏」总开关之下。 */
+    /** 负一屏总开关（仅桌面解锁与「平板端负一屏优化」门控）。 */
     public static boolean homeUnlockEnabled() {
         return homeUnlockEnabled;
     }
@@ -651,16 +660,22 @@ public final class HookPrefs {
         return homeUnlockEnabled && homeOptimizeEnabled;
     }
 
+    /** 负一屏小部件堆叠开关，随负一屏总开关门控。 */
     public static boolean homeStackEnabled() {
         return homeUnlockEnabled && homeStackEnabled;
     }
 
+    /** 以下「小部件」分区的开关独立于「解锁平板负一屏」总开关。 */
     public static boolean homeShortcutEntryEnabled() {
-        return homeUnlockEnabled && homeShortcutEntryEnabled;
+        return homeShortcutEntryEnabled;
+    }
+
+    public static boolean homePhoneWidgetsEnabled() {
+        return homePhoneWidgetsEnabled;
     }
 
     public static boolean homeAssistantLayoutFit() {
-        return homeUnlockEnabled && homeAssistantLayoutFit;
+        return homeAssistantLayoutFit;
     }
 
     /** 小部件缩放（%），夹在 UI 同款区间内。 */

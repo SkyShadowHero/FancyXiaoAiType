@@ -172,6 +172,9 @@ internal object AppVaultLogic {
     fun classifySheetKind(activityClassName: String?): SheetKind {
         if (activityClassName.isNullOrBlank()) return SheetKind.OVERLAY_OR_UNKNOWN
         return when {
+            // 「更换小部件」弹层虽是 Picker 前缀，但属于编辑类弹层，需按设置页高度适配。
+            activityClassName.contains("PickerReplaceWidget", ignoreCase = true) ->
+                SheetKind.EDIT_OR_SETTINGS
             activityClassName.contains("Picker", ignoreCase = true) -> SheetKind.PICKER
             activityClassName.contains("Edit", ignoreCase = true) ||
                 activityClassName.contains("Setting", ignoreCase = true) ||
@@ -226,6 +229,17 @@ internal object AppVaultLogic {
     }
 
     fun resolveShortcutRowSpan(gridSpanCount: Int): Int = gridSpanCount.coerceAtLeast(1)
+
+    /**
+     * 开启「解锁手机版小部件」的平板端 picker 卡片列表改用手机端
+     * DefaultDisplayTransformer：平板宿主的 GridDisplayTransformer 要求网格填满，
+     * 推荐页等列表会被整批丢弃为空白；手机转换器则逐卡转换为单列卡片流。
+     */
+    fun shouldUsePhoneCardTransformer(
+        isPad: Boolean,
+        phoneWidgetsEnabled: Boolean,
+        rawCardCount: Int,
+    ): Boolean = isPad && phoneWidgetsEnabled && rawCardCount > 0
 
     /**
      * Map non-tablet "hole" smallestScreenWidthDp buckets (such as `sw845dp`, which
@@ -378,6 +392,46 @@ internal object AppVaultLogic {
             }
             else -> null
         }
+    }
+
+    /**
+     * 手机版推荐页在平板上的卡片宽度：上限取手机原版卡片宽度
+     * [phoneCardWidthDp]（344dp），内容区更窄时按内容区（两侧预留
+     * [horizontalMarginDp]）收缩并保底 200dp。铺满平板右栏会让卡片和
+     * 图标被等比放大得过大，保持手机原宽才能得到手机端同款观感。
+     */
+    fun computePhoneRecommendCardWidthPx(
+        density: Float,
+        contentPaneWidthPx: Int,
+        horizontalMarginDp: Float = 12f,
+        phoneCardWidthDp: Float = 344f,
+    ): Int {
+        if (density <= 0f || contentPaneWidthPx <= 0) return 0
+        val margin = (horizontalMarginDp * density).roundToInt()
+        val available = (contentPaneWidthPx - margin * 2)
+            .coerceAtLeast((200f * density).roundToInt())
+        val phoneCard = (phoneCardWidthDp * density).roundToInt().coerceAtLeast(1)
+        return minOf(phoneCard, available)
+    }
+
+    /**
+     * 手机版推荐页钻石格在平板上的尺寸：以手机 344dp 卡片宽度为基准等比放大，
+     * 字号放大系数单独限制，避免文字过大。
+     */
+    fun computePhoneDiamondGridSpec(
+        density: Float,
+        cardWidthPx: Int,
+    ): PadDiamondGridSpec? {
+        if (density <= 0f || cardWidthPx <= 0) return null
+        val unit = (cardWidthPx / (344f * density)).coerceIn(1f, 2.6f)
+        return PadDiamondGridSpec(
+            containerWidthPx = cardWidthPx,
+            spacingPx = (24f * density * unit).roundToInt().coerceAtLeast(1),
+            cellHeightPx = (60f * density * unit).roundToInt().coerceAtLeast(1),
+            iconSizePx = (40f * density * unit).roundToInt().coerceAtLeast(1),
+            iconMarginStartPx = (10f * density * unit).roundToInt(),
+            textSizeSp = (15f * minOf(unit, 1.35f)).coerceAtLeast(15f),
+        )
     }
 
     fun computePadDiamondGridSpec(

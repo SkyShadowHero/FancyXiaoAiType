@@ -169,6 +169,8 @@ class AppUiState {
     var homeStackEnabled by mutableStateOf(PrefKeys.HOME_STACK_ENABLED_DEFAULT)
     // 负一屏「快捷功能」入口（平板默认没有，放在「推荐」下面）
     var homeShortcutEntryEnabled by mutableStateOf(PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT)
+    // 允许在平板负一屏添加手机版（含付费 MAML）小部件
+    var homePhoneWidgetsEnabled by mutableStateOf(PrefKeys.HOME_PHONE_WIDGETS_ENABLED_DEFAULT)
     // 手机版智能助理在平板上的浮动弹层宽度适配
     var homeAssistantLayoutFit by mutableStateOf(PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT)
 

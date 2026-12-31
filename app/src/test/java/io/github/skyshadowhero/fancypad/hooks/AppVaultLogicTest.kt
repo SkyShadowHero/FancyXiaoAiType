@@ -90,6 +90,7 @@ class AppVaultLogicTest {
         assertEquals(SheetKind.OVERLAY_OR_UNKNOWN, AppVaultLogic.classifySheetKind(""))
         assertEquals(SheetKind.OVERLAY_OR_UNKNOWN, AppVaultLogic.classifySheetKind("   "))
         assertEquals(SheetKind.PICKER, AppVaultLogic.classifySheetKind("com.miui.personalassistant.PickerHomeActivity"))
+        assertEquals(SheetKind.EDIT_OR_SETTINGS, AppVaultLogic.classifySheetKind("com.miui.personalassistant.PickerReplaceWidgetActivity"))
         assertEquals(SheetKind.EDIT_OR_SETTINGS, AppVaultLogic.classifySheetKind("com.miui.personalassistant.EditAppWidgetActivity"))
         assertEquals(SheetKind.EDIT_OR_SETTINGS, AppVaultLogic.classifySheetKind("com.miui.personalassistant.SettingActivity"))
         assertEquals(SheetKind.EDIT_OR_SETTINGS, AppVaultLogic.classifySheetKind("com.miui.personalassistant.ConfigActivity"))
@@ -502,5 +503,45 @@ class AppVaultLogicTest {
         assertNull(AppVaultLogic.computePadFilterLayoutWidthPx(664, 60, 1786, 2.699f, true, true))
         assertNull(AppVaultLogic.computePadFilterLayoutWidthPx(0, 60, 1786, 2.699f, true, false))
         assertNull(AppVaultLogic.computePadFilterLayoutWidthPx(664, 60, 1786, 0f, true, false))
+    }
+
+    @Test
+    fun shouldUsePhoneCardTransformer_onlyOnPadWithPhoneWidgetsAndCards() {
+        assertTrue(AppVaultLogic.shouldUsePhoneCardTransformer(true, true, 10))
+        assertFalse(AppVaultLogic.shouldUsePhoneCardTransformer(true, false, 10))
+        assertFalse(AppVaultLogic.shouldUsePhoneCardTransformer(false, true, 10))
+        assertFalse(AppVaultLogic.shouldUsePhoneCardTransformer(true, true, 0))
+    }
+
+    @Test
+    fun computePhoneRecommendCardWidthPx_capsAtPhoneCardWidth() {
+        // 662dp 内容区，440dpi(2.75)：卡片宽度取手机原宽 344dp，不铺满整栏
+        assertEquals(
+            946,
+            AppVaultLogic.computePhoneRecommendCardWidthPx(2.75f, 1820),
+        )
+        // 内容区可用宽度小于 344dp 时跟随内容区收缩（1000 - 2*12dp = 934px）
+        assertEquals(934, AppVaultLogic.computePhoneRecommendCardWidthPx(2.75f, 1000))
+        // 极窄内容区仍保底 200dp
+        assertEquals(550, AppVaultLogic.computePhoneRecommendCardWidthPx(2.75f, 300))
+        assertEquals(0, AppVaultLogic.computePhoneRecommendCardWidthPx(0f, 1820))
+        assertEquals(0, AppVaultLogic.computePhoneRecommendCardWidthPx(2.75f, 0))
+    }
+
+    @Test
+    fun computePhoneDiamondGridSpec_scalesPhoneProportionsAndClampsText() {
+        val spec = AppVaultLogic.computePhoneDiamondGridSpec(2.75f, 1754)!!
+        assertEquals(1754, spec.containerWidthPx)
+        assertEquals(122, spec.spacingPx)
+        assertEquals(306, spec.cellHeightPx)
+        assertEquals(204, spec.iconSizePx)
+        assertEquals(51, spec.iconMarginStartPx)
+        assertEquals(20.25f, spec.textSizeSp, 0.001f)
+        // 不超过手机尺寸时按 1 倍兜底
+        val small = AppVaultLogic.computePhoneDiamondGridSpec(2.75f, 500)!!
+        assertEquals(15f, small.textSizeSp, 0.001f)
+        assertEquals(66, small.spacingPx)
+        assertNull(AppVaultLogic.computePhoneDiamondGridSpec(0f, 1754))
+        assertNull(AppVaultLogic.computePhoneDiamondGridSpec(2.75f, 0))
     }
 }

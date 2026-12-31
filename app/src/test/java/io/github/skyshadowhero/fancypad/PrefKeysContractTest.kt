@@ -196,7 +196,7 @@ class PrefKeysContractTest {
         assertFalse(PrefKeys.HOME_OPTIMIZE_ENABLED_DEFAULT)
         assertFalse(PrefKeys.HOME_STACK_ENABLED_DEFAULT)
         assertFalse(PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT)
-        // Gated by master switch homeUnlockEnabled
+        assertFalse(PrefKeys.HOME_PHONE_WIDGETS_ENABLED_DEFAULT)
         assertTrue(PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT)
     }
 }

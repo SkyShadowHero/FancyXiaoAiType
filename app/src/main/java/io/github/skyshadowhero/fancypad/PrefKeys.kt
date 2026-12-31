@@ -803,10 +803,25 @@ object PrefKeys {
     const val HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT = false
 
     /**
+     * 「解锁手机版小部件」：允许在平板负一屏的小部件选择器里拉取并添加手机版
+     * （含手机端付费 MAML）小部件（默认关）。
+     *
+     * 宿主在平板上有四道限制，本开关统一放行：
+     * 1. `CommonParamsUtil.a` 发出的 `terminal=pad`，服务端因此不下发手机版卡片；
+     * 2. `MamlConfigUtil.f12234b` 仅在 `s.C()`（PHONE）时才置 true，
+     *    导致 `supportPay` 参数恒为 false，付费小部件被服务端过滤；
+     * 3. `MamlutilKt.themeManagerSupportPaidWidget` 依赖主题包元数据；
+     * 4. `GridDisplayTransformer` 要求卡片带 `gridId >= 0`，手机版卡片无 gridId
+     *    会被整批丢弃，需要回退 `DefaultDisplayTransformer`。
+     */
+    const val HOME_PHONE_WIDGETS_ENABLED = "home_phone_widgets_enabled"
+    const val HOME_PHONE_WIDGETS_ENABLED_DEFAULT = false
+
+    /**
      * 「适配手机版智能助理布局」：放宽负一屏底部弹层的手机宽度（默认开）。
      *
      * 手机版智能助理在平板上原生会放大且错位，因此开启「解锁平板负一屏」后默认启用；
-     * 该开关在 `HookPrefs` 中受 `homeUnlockEnabled` 总开关门控，总开关关闭或读不到偏好时自动关闭。
+     * 该开关独立于「解锁平板负一屏」总开关，总开关关闭时仍可单独设置。
      */
     const val HOME_ASSISTANT_LAYOUT_FIT = "home_assistant_layout_fit"
     const val HOME_ASSISTANT_LAYOUT_FIT_DEFAULT = true

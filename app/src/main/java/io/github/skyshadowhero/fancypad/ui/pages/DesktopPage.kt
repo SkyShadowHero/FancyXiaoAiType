@@ -35,8 +35,9 @@ import top.yukonga.miuix.kmp.basic.Text
  * 开关只写两处 —— RemotePreferences（模块自己的记忆）+ 桌面进程能读到的文件，
  * 真正的补丁由 native 库在现场进程启动时打上，**重启桌面后才生效**。
  *
- * 另有「平板端负一屏优化」：让智能助理按屏幕重算 4 列小部件网格并恢复 2x2 等
- * 原始卡片占位；小部件缩放滑杆也放在本页。
+ * 另有「平板端负一屏优化」：按平板格适配手机端小部件规格（2x1/2x2 占 1 格、
+ * 4x2 占 2x1），负一屏缩放滑杆也放在本页。「小部件」分区的开关独立于
+ * 「解锁平板负一屏」总开关。
  */
 @Composable
 fun DesktopPage(
@@ -129,44 +130,11 @@ fun DesktopPage(
                         )
                     },
                     title = "平板端负一屏优化",
-                    summary = "修复 2x2 小部件缩成 1 格的网格问题，并启用小部件缩放",
-                )
-                SwitchPreference(
-                    checked = uiState.homeStackEnabled,
-                    onCheckedChange = { checked ->
-                        uiState.homeStackEnabled = checked
-                        uiState.save { editor ->
-                            editor.putBoolean(PrefKeys.HOME_STACK_ENABLED, checked)
-                        }
-                    },
-                    title = "解锁小部件堆叠",
-                    summary = "允许在负一屏把同类小部件拖到一起堆叠（重启智能助理后生效）",
-                )
-                SwitchPreference(
-                    checked = uiState.homeShortcutEntryEnabled,
-                    onCheckedChange = { checked ->
-                        uiState.homeShortcutEntryEnabled = checked
-                        uiState.save { editor ->
-                            editor.putBoolean(PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED, checked)
-                        }
-                    },
-                    title = "解锁快捷功能小组件",
-                    summary = "在小部件选择器的「推荐」下面加回「快捷功能」入口（1x1 快捷卡片，重启智能助理后生效）",
-                )
-                SwitchPreference(
-                    checked = uiState.homeAssistantLayoutFit,
-                    onCheckedChange = { checked ->
-                        uiState.homeAssistantLayoutFit = checked
-                        uiState.save { editor ->
-                            editor.putBoolean(PrefKeys.HOME_ASSISTANT_LAYOUT_FIT, checked)
-                        }
-                    },
-                    title = "适配手机版智能助理布局",
-                    summary = "放宽负一屏底部弹层的手机宽度，修复平板上的错位（重启智能助理生效）",
+                    summary = "按平板格适配手机端小部件规格（2x1/2x2 占 1 格、4x2 占 2x1），并启用负一屏缩放",
                 )
                     VerticalReveal(visible = uiState.homeOptimizeEnabled) {
                         DpSlider(
-                            title = "小部件缩放",
+                            title = "负一屏缩放",
                             summary = "仅影响负一屏；默认 100%，可调小或放大（50%–200%）",
                             value = uiState.widgetZoomPercent,
                             range = PrefKeys.HOME_WIDGET_ZOOM_MIN..PrefKeys.HOME_WIDGET_ZOOM_MAX,
@@ -186,6 +154,17 @@ fun DesktopPage(
                             commitGuard = { uiState.loaded },
                         )
                     }
+                    SwitchPreference(
+                        checked = uiState.homeStackEnabled,
+                        onCheckedChange = { checked ->
+                            uiState.homeStackEnabled = checked
+                            uiState.save { editor ->
+                                editor.putBoolean(PrefKeys.HOME_STACK_ENABLED, checked)
+                            }
+                        },
+                        title = "解锁小部件堆叠",
+                        summary = "允许在负一屏把同类小部件拖到一起堆叠（重启智能助理后生效）",
+                    )
                 }
                 ArrowPreference(
                     title = "申请负一屏作用域",
@@ -206,6 +185,45 @@ fun DesktopPage(
                             }
                         }
                     },
+                )
+            }
+        }
+
+        item { SmallTitle("小部件") }
+        item {
+            Card {
+                SwitchPreference(
+                    checked = uiState.homeShortcutEntryEnabled,
+                    onCheckedChange = { checked ->
+                        uiState.homeShortcutEntryEnabled = checked
+                        uiState.save { editor ->
+                            editor.putBoolean(PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED, checked)
+                        }
+                    },
+                    title = "解锁快捷功能小组件",
+                    summary = "在小部件选择器的「推荐」下面加回「快捷功能」入口（1x1 快捷卡片，重启智能助理后生效）",
+                )
+                SwitchPreference(
+                    checked = uiState.homePhoneWidgetsEnabled,
+                    onCheckedChange = { checked ->
+                        uiState.homePhoneWidgetsEnabled = checked
+                        uiState.save { editor ->
+                            editor.putBoolean(PrefKeys.HOME_PHONE_WIDGETS_ENABLED, checked)
+                        }
+                    },
+                    title = "解锁手机版小部件",
+                    summary = "推荐页与小部件列表改用手机端页面，并放开付费小部件（重启智能助理后生效）",
+                )
+                SwitchPreference(
+                    checked = uiState.homeAssistantLayoutFit,
+                    onCheckedChange = { checked ->
+                        uiState.homeAssistantLayoutFit = checked
+                        uiState.save { editor ->
+                            editor.putBoolean(PrefKeys.HOME_ASSISTANT_LAYOUT_FIT, checked)
+                        }
+                    },
+                    title = "适配手机版智能助理布局",
+                    summary = "放宽「更换小部件」弹窗与负一屏底部弹层的宽度以适配平板（重启智能助理生效）",
                 )
             }
         }

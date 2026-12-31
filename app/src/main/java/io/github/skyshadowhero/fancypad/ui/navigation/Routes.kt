@@ -191,7 +191,7 @@ enum class AppScope(
      * `META-INF/xposed/native_init.list` 注入的 native 库完成。
      */
     Desktop(
-        label = "负一屏解锁",
+        label = "负一屏与小部件",
         pkg = "com.miui.home",
         pages = listOf(RouteDesktopUnlock),
         requiredScope = listOf("com.miui.home", "com.miui.personalassistant"),
@@ -238,7 +238,7 @@ fun NavKey.title(): String = when (this) {
     RouteCursorImport -> "导入"
     RouteCursorColors -> "颜色设置"
     RouteParallel -> "平板动画修复"
-    RouteDesktopUnlock -> "负一屏解锁"
+    RouteDesktopUnlock -> "负一屏与小部件"
     RouteCaptionFeatures -> "功能"
     RouteCaptionButtons -> "按钮"
     RouteCaptionNewWindowApps -> "新窗口应用"
