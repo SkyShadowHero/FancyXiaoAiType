@@ -3,10 +3,13 @@ package io.github.skyshadowhero.fancypad.hooks
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.graphics.drawable.ColorDrawable
 import android.util.DisplayMetrics
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import io.github.libxposed.api.XposedInterface
@@ -65,6 +68,10 @@ class AppVaultHooks(private val module: XposedInterface) {
         const val PICKER_PHONE_STYLE_WIDTH_DP = 420f
         /** 平板选择器弹层目标宽度（dp）。 */
         const val PICKER_TABLET_SHEET_WIDTH_DP = 662f
+        /** 编辑小部件底部 sheet 预览目标宽度占窗口宽度的比例。 */
+        const val EDIT_PREVIEW_WIDTH_RATIO = 0.45f
+        /** 编辑小部件底部 sheet 预览目标高度占窗口高度的比例上限。 */
+        const val EDIT_PREVIEW_MAX_HEIGHT_RATIO = 0.30f
         const val EDIT_APPWIDGET_FRAGMENT_CLASS =
             "com.miui.personalassistant.widget.edit.EditAppWidgetFragment"
         const val MAML_EDIT_FRAGMENT_CLASS =
@@ -453,6 +460,16 @@ class AppVaultHooks(private val module: XposedInterface) {
             markFailed("PickerSearchLayout")
         }
 
+        // 16) 编辑小部件底部 sheet 的预览尺寸：窗口密度被 MIUI autodensity 压低后，
+        //     宿主按 dp 取的预览在宽 sheet 里只占约 14% 宽。开关打开时把编辑预览
+        //     （仅 EditMaml/EditAppWidget 的 z11=true 取值路径）放大到窗口宽 45%、
+        //     高度不超过窗口高 30%。
+        if (hookEditPreviewCardSize(cl)) {
+            markInstalled("EditPreviewCardSize")
+        } else {
+            markFailed("EditPreviewCardSize")
+        }
+
         if (ok > 0) installed = true
         L.i(
             "event=appvault_install_done hooks=$ok " +
@@ -585,11 +602,17 @@ class AppVaultHooks(private val module: XposedInterface) {
                                 runCatching {
                                     applyBottomSheetFit(chain.thisObject, ctx, child)
                                 }.onFailure { L.e("event=appvault_sheet_measure_failed", it) }
+                                runCatching { preAdjustEditSheetHeight(child) }
+                                    .onFailure { L.e("event=appvault_sheet_pre_adjust_failed", it) }
                             }
                             val result = chain.proceed()
                             if (ctx != null && child != null) {
                                 runCatching { enforceSheetWidth(child, ctx) }
                                     .onFailure { L.e("event=appvault_sheet_enforce_failed", it) }
+                                runCatching { enforceSheetContentHeight(child, ctx) }
+                                    .onFailure { L.e("event=appvault_sheet_content_height_failed", it) }
+                                runCatching { harmonizeSheetHandleBackground(child, ctx) }
+                                    .onFailure { L.e("event=appvault_sheet_handle_failed", it) }
                             }
                             result
                         }
@@ -622,6 +645,14 @@ class AppVaultHooks(private val module: XposedInterface) {
         if (!fitEnabled) return
         if (res.configuration.smallestScreenWidthDp < 600) return
         if (!AppVaultLogic.shouldWidenSheet(sheetKind)) return
+
+        // 「更换小部件」页在宽屏上会被宿主当成锚定在 widget 旁的 Popup 弹窗
+        // （宽屏 + 有 anchor 时 behavior 自动进 popup 模式：宽度写死 392dp、位置
+        // 跟随 anchor 浮动、下方留一大片空白；本模块加宽后还会溢出屏幕）。
+        // 适配开关打开时强制切回 Bottom 模式，与负一屏小部件选择器同款底部 sheet。
+        if (AppVaultLogic.isReplaceWidgetSheet(activityName)) {
+            forceBottomSheetMode(self)
+        }
 
         val targetId = res.getIdentifier(
             "pa_layout_picker_activity_content_width",
@@ -694,6 +725,209 @@ class AppVaultHooks(private val module: XposedInterface) {
         L.i("event=appvault_sheet_height kind=$sheetKind ratio=$targetRatio")
     }
 
+    /**
+     * 首次测量「之前」收紧编辑页预览容器与内容高度：宿主把预览容器写死 350dp、
+     * 内容容器写死全高，展开动画会先按全高走、等测量后才被缩小，看起来是
+     * 「先全高再闪现」。这里用上次缓存的预览卡实际高度（editPreviewCardCache）
+     * 提前把预览容器收紧到卡高 + 上下各 24dp，并把省出的高度从内容容器里扣掉，
+     * 使第一帧就是最终高度；首次打开无缓存时由测量后的兜底逻辑修正（仅一次）。
+     */
+    private fun preAdjustEditSheetHeight(sheetView: View) {
+        if (!HookPrefs.homeAssistantLayoutFit()) return
+        if (sheetView.resources.configuration.smallestScreenWidthDp < 600) return
+        val activityName = unwrapActivityClassName(sheetView.context) ?: return
+        if (!AppVaultLogic.isReplaceWidgetSheet(activityName)) return
+        val res = sheetView.resources
+        val contentId = res.getIdentifier("content_container", "id", ASSISTANT_PACKAGE)
+        val parentId = res.getIdentifier("mamlContainerParent", "id", ASSISTANT_PACKAGE)
+        if (contentId == 0 || parentId == 0) return
+        val content = sheetView.findViewById<View>(contentId) ?: return
+        val previewParent = content.findViewById<View>(parentId) ?: return
+        val contentLp = content.layoutParams ?: return
+        val previewLp = previewParent.layoutParams ?: return
+        val cache = editPreviewCardCache ?: return
+        val cardHeight = cache.third.takeIf {
+            abs(it - res.displayMetrics.density) < 0.01f
+        }?.let { cache.second } ?: return
+        if (cardHeight <= 0) return
+        val compact = cardHeight + (48f * res.displayMetrics.density).roundToInt()
+        if (previewLp.height <= compact) return
+        val freed = previewLp.height - compact
+        previewLp.height = compact
+        if (contentLp.height > 0) {
+            contentLp.height = (contentLp.height - freed).coerceAtLeast(compact)
+        }
+        L.sampled("edit_preview_pre") {
+            "event=appvault_edit_preview_pre act=$activityName freed=$freed " +
+                "compact=$compact contentH=${contentLp.height}"
+        }
+    }
+
+    /**
+     * 「更换/编辑小部件」底部 sheet 的高度只取内容高度：宿主在 Bottom 模式下会把
+     * 弹层拉到接近整屏（full-height expanded），这里按内容容器自身的固定高度重新
+     * 测量 sheet，避免出现大片空白/超出屏幕。
+     *
+     * AnchorBottomSheetView 在内容外还有拖拽把手和底部 100dp 的 extra_space_height_view
+     * （Bottom 模式下其中一部分落在屏幕外），所以 sheet 总高 = 内容高度 + 这两段
+     * chrome，只按内容高度测量会把内容裁掉一截。
+     */
+    private fun enforceSheetContentHeight(view: View, ctx: Context) {
+        if (!HookPrefs.homeAssistantLayoutFit()) return
+        if (ctx.resources.configuration.smallestScreenWidthDp < 600) return
+        val activityName = unwrapActivityClassName(ctx) ?: return
+        if (!AppVaultLogic.isReplaceWidgetSheet(activityName)) return
+        val res = ctx.resources
+        val contentId = res.getIdentifier(
+            "content_container",
+            "id",
+            ASSISTANT_PACKAGE,
+        )
+        if (contentId == 0) return
+        val content = view.findViewById<View>(contentId) ?: return
+        var desiredContentHeight = content.layoutParams?.height ?: 0
+        if (desiredContentHeight <= 0) return
+        desiredContentHeight = ensureEditScrollRoom(view, content, desiredContentHeight)
+        val desiredHeight = desiredContentHeight + sheetChromeHeight(view, res)
+        val width = view.measuredWidth
+        if (width <= 0 || view.measuredHeight == desiredHeight) return
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(desiredHeight, View.MeasureSpec.EXACTLY),
+        )
+        L.sampled("sheet_content_height") {
+            "event=appvault_sheet_content_height act=$activityName " +
+                "contentH=$desiredContentHeight sheetH=$desiredHeight width=$width"
+        }
+    }
+
+    /**
+     * 消除底部 sheet 顶部拉条一行的白色异常背景：弹层自身背景是纯白
+     * （miuix_bottom_sheet_default_bg_color_light），而内容区由 BasicFragment
+     * 包裹层（pa_picker_basic_fragment_content 的 picker_fragment_body）自带
+     * 灰色背景，于是拉条容器那一行露出弹层白底，与下方内容形成一条色差。
+     * 这里从内容区取第一个不透明 ColorDrawable 的颜色，把拉条容器染成同色；
+     * 顶部圆角由 AnchorBottomSheetView 的 clip path 保证，深色模式同样适用。
+     */
+    private fun harmonizeSheetHandleBackground(view: View, ctx: Context) {
+        if (!HookPrefs.homeAssistantLayoutFit()) return
+        if (ctx.resources.configuration.smallestScreenWidthDp < 600) return
+        val activityName = unwrapActivityClassName(ctx) ?: return
+        if (!AppVaultLogic.isReplaceWidgetSheet(activityName)) return
+        val res = ctx.resources
+        val handleId = res.getIdentifier(
+            "drag_handle_container_view",
+            "id",
+            ASSISTANT_PACKAGE,
+        )
+        if (handleId == 0) return
+        val handle = view.findViewById<View>(handleId) ?: return
+        if (handle.background != null) return
+        val contentId = res.getIdentifier(
+            "content_container",
+            "id",
+            ASSISTANT_PACKAGE,
+        )
+        if (contentId == 0) return
+        val content = view.findViewById<View>(contentId) ?: return
+        val color = findOpaqueBackgroundColor(content) ?: return
+        handle.setBackgroundColor(color)
+        L.sampled("sheet_handle_bg") {
+            "event=appvault_sheet_handle_bg act=$activityName " +
+                "color=#${Integer.toHexString(color)}"
+        }
+    }
+
+    /** 广度优先找内容区里第一个不透明纯色背景的颜色。 */
+    private fun findOpaqueBackgroundColor(root: View): Int? {
+        val queue = ArrayDeque<View>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val v = queue.removeFirst()
+            val bg = v.background
+            if (bg is ColorDrawable && bg.alpha == 255) {
+                return bg.color
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    queue.add(v.getChildAt(i))
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * 编辑小部件页的预览区高度随窗口密度缩放（350dp），而宿主把内容容器高度
+     * 固定写死：窗口密度较高（直启路径 2.75）时预览区占约 966px，其中预览卡
+     * 只占三分之一，上下大片空白，滚动区又被压得极小。这里做两件事：
+     * 1. 把预览容器收紧到「预览卡实际高度 + 上下各 24dp」，消除异常空白；
+     * 2. 保证最小滚动区（收紧后预览区高度的 0.62 倍）：预览省出的空间优先给
+     *    滚动区，仍有不足时整体放大内容容器并限制在屏幕内。
+     * 仅对含预览区（mamlContainerParent）的编辑页生效，更换小部件列表页不受影响。
+     */
+    private fun ensureEditScrollRoom(view: View, content: View, contentHeight: Int): Int {
+        val res = content.resources
+        val parentId = res.getIdentifier("mamlContainerParent", "id", ASSISTANT_PACKAGE)
+        val scrollId = res.getIdentifier("scrollViewParent", "id", ASSISTANT_PACKAGE)
+        if (parentId == 0 || scrollId == 0) return contentHeight
+        val previewParent = content.findViewById<View>(parentId) ?: return contentHeight
+        val scroll = content.findViewById<View>(scrollId) ?: return contentHeight
+        val density = res.displayMetrics.density
+        // 收紧预览容器：只保留预览卡实际高度加上下各 24dp 呼吸空间。
+        var freed = 0
+        val previewLp = previewParent.layoutParams
+        val cardId = res.getIdentifier("mamlContainer", "id", ASSISTANT_PACKAGE)
+        val cardHeight = cardId.takeIf { it != 0 }
+            ?.let { content.findViewById<View>(it)?.measuredHeight }
+            ?.takeIf { it > 0 }
+        if (previewLp != null && cardHeight != null) {
+            val compact = cardHeight + (48f * density).roundToInt()
+            if (previewLp.height > compact) {
+                freed = previewLp.height - compact
+                previewLp.height = compact
+                view.forceLayout()
+            }
+        }
+        val previewHeight = previewLp?.height?.takeIf { it > 0 }
+            ?: previewParent.measuredHeight.coerceAtLeast(0)
+        val scrollMin = (previewHeight * 0.62f).roundToInt()
+        // 预览收紧省出的空间会自动落到滚动区（ConstraintLayout 弹性约束）。
+        val scrollAfter = scroll.measuredHeight + freed
+        var grown = contentHeight - freed
+        if (scrollMin > 0 && scrollAfter < scrollMin) {
+            grown = (contentHeight + scrollMin - scrollAfter)
+                .coerceAtMost(res.displayMetrics.heightPixels - 140)
+        }
+        if (grown != contentHeight) {
+            content.layoutParams.height = grown
+        }
+        if (freed > 0 || grown != contentHeight) {
+            L.sampled("edit_scroll_room") {
+                "event=appvault_edit_scroll_room content=$contentHeight->$grown " +
+                    "previewFreed=$freed previewH=$previewHeight " +
+                    "scroll=${scroll.measuredHeight} min=$scrollMin"
+            }
+        }
+        return grown
+    }
+
+    /** 弹层里内容之外的固定高度：拖拽把手 + 底部 extra_space 占位。 */
+    private fun sheetChromeHeight(view: View, res: Resources): Int {
+        var total = 0
+        for (name in arrayOf(
+            "drag_handle_container_view",
+            "extra_space_height_view",
+        )) {
+            val id = res.getIdentifier(name, "id", ASSISTANT_PACKAGE)
+            if (id == 0) continue
+            val chrome = view.findViewById<View>(id) ?: continue
+            if (chrome.visibility == View.GONE) continue
+            total += chrome.measuredHeight.coerceAtLeast(0)
+        }
+        return total
+    }
+
     /** 测量完成后若弹层仍被宿主压成手机宽度，按目标宽度强制重新测量一次。 */
     private fun enforceSheetWidth(view: View, ctx: Context) {
         if (!HookPrefs.homeAssistantLayoutFit()) return
@@ -735,6 +969,48 @@ class AppVaultHooks(private val module: XposedInterface) {
             0
         }
         return if (rawTargetWidth > phoneStyleWidth) rawTargetWidth else tabletPickerWidth
+    }
+
+    @Volatile
+    private var bottomSheetModeField: Field? = null
+
+    @Volatile
+    private var sheetFullHeightField: Field? = null
+
+    /**
+     * 把「更换小部件」弹层从宿主 Popup 模式切回 Bottom 模式。
+     *
+     * 宿主 AnchorBottomSheetBehavior 的 `Y`（模式配置：0=自动、1=底部、2=弹窗）在
+     * 宽屏且设了 anchor 时自动进 popup 模式；`buildAndShowSheet` 还会把 Y 显式写回
+     * 0，所以要在每次测量回调里（onMeasure 判定模式之前）重新压成 1。
+     * 字段名是混淆后的单字母 `Y`，找不到时仅记日志、不影响其余适配。
+     */
+    private fun forceBottomSheetMode(self: Any) {
+        runCatching {
+            var field = bottomSheetModeField
+            if (field == null || field.declaringClass != self.javaClass) {
+                field = self.javaClass.getDeclaredField("Y").apply { isAccessible = true }
+                bottomSheetModeField = field
+            }
+            if (field.getInt(self) != 1) {
+                field.setInt(self, 1)
+                L.i("event=appvault_sheet_mode_force_bottom cls=${self.javaClass.simpleName}")
+            }
+            // 宿主在 buildAndShowSheet 里把 h0（全高展开标记）置 true，Bottom 模式下
+            // 会把弹层强行拉到接近整屏高（超过屏幕、顶部错位）。关掉它，让弹层高度
+            // 保持宿主给的内容高度。
+            var fullHeight = sheetFullHeightField
+            if (fullHeight == null || fullHeight.declaringClass != self.javaClass) {
+                fullHeight = self.javaClass.getDeclaredField("h0").apply { isAccessible = true }
+                sheetFullHeightField = fullHeight
+            }
+            if (fullHeight.getBoolean(self)) {
+                fullHeight.setBoolean(self, false)
+                L.i("event=appvault_sheet_full_height_off")
+            }
+        }.onFailure {
+            L.e("event=appvault_sheet_mode_force_bottom_failed", it)
+        }
     }
 
     /**
@@ -1055,6 +1331,93 @@ class AppVaultHooks(private val module: XposedInterface) {
     private fun findMethod(cl: ClassLoader, className: String, name: String, param: Class<*>): Method? =
         runCatching { cl.loadClass(className).getDeclaredMethod(name, param) }.getOrNull()
 
+    /**
+     * 编辑小部件底部 sheet 的预览尺寸：窗口密度被 MIUI 窗口级 autodensity 压低
+     * （本机 2.75 -> 1.375）后，宿主 `CardSizeProvider` 按 dp 取出的预览（如 4x2
+     * 的 246x112dp）在 1700dp 宽的 sheet 里只占约 14% 宽。开关打开时把编辑页
+     * （EditMaml/EditAppWidget）`z11=true` 的预览取值放大到窗口宽 45%，高度不
+     * 超过窗口高 30%；`z11=false` 的路径（如滚动高度计算）与小部件选择器列表
+     * 不受影响。
+     */
+    private fun hookEditPreviewCardSize(cl: ClassLoader): Boolean {
+        return runCatching {
+            val cls = cl.loadClass(CARD_SPAN_CLASS)
+            // 注意：宿主的 kotlin.Pair 与模块自带 kotlin stdlib 的 Pair 不是同一个
+            // Class 对象，必须按类名比较返回类型，并用反射构造/读取 Pair。
+            val method = cls.declaredMethods.firstOrNull {
+                Modifier.isStatic(it.modifiers) &&
+                    it.parameterTypes.size == 5 &&
+                    it.parameterTypes[0] == Context::class.java &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                    it.parameterTypes[2] == Boolean::class.javaPrimitiveType &&
+                    it.parameterTypes[3] == Boolean::class.javaPrimitiveType &&
+                    it.parameterTypes[4] == Int::class.javaPrimitiveType &&
+                    it.returnType.name == "kotlin.Pair"
+            } ?: error("CardSizeProvider.a(Context,int,boolean,boolean,int) not found")
+            val pairCtor = method.returnType.constructors.firstOrNull {
+                it.parameterCount == 2
+            } ?: error("kotlin.Pair 2-arg constructor not found")
+
+            fun pairField(pair: Any, name: String): Any? =
+                runCatching {
+                    pair.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(pair)
+                }.getOrNull()
+
+            module.hook(method)
+                .setId("appvault_edit_preview_card_size")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    runCatching {
+                        HookPrefs.refreshAppVault(module)
+                        if (!HookPrefs.homeAssistantLayoutFit()) return@runCatching
+                        if (chain.getArg(3) != java.lang.Boolean.TRUE) return@runCatching
+                        val ctx = chain.getArg(0) as? Context ?: return@runCatching
+                        if (ctx.resources.configuration.smallestScreenWidthDp < 600) return@runCatching
+                        val activityName = unwrapActivityClassName(ctx)
+                        if (activityName?.contains("EditMaml", ignoreCase = true) != true &&
+                            activityName?.contains("EditAppWidget", ignoreCase = true) != true
+                        ) {
+                            return@runCatching
+                        }
+                        val pair = result ?: return@runCatching
+                        val w = (pairField(pair, "first") as? Number)?.toInt() ?: return@runCatching
+                        val h = (pairField(pair, "second") as? Number)?.toInt() ?: return@runCatching
+                        if (w <= 0 || h <= 0) return@runCatching
+                        val metrics = ctx.resources.displayMetrics
+                        val winW = metrics.widthPixels
+                        val winH = metrics.heightPixels
+                        if (winW <= 0 || winH <= 0) return@runCatching
+                        // 只补偿 MIUI 窗口级 autodensity 的压低：放大系数取系统密度
+                        // 与窗口密度之比（本机压低路径为 2.75/1.375=2 倍）。窗口密度
+                        // 正常（>=系统密度）时不放大，避免直启全屏窗口路径按窗口宽
+                        // 取比例把预览放大过头。
+                        var factor = Resources.getSystem().displayMetrics.density / metrics.density
+                        val maxH = winH * EDIT_PREVIEW_MAX_HEIGHT_RATIO
+                        if (h * factor > maxH) factor = maxH / h
+                        val finalW = (w * factor).roundToInt().coerceAtLeast(1)
+                        val finalH = (h * factor).roundToInt().coerceAtLeast(1)
+                        // 缓存最终预览卡尺寸，供弹层首测前收紧预览容器高度，
+                        // 避免展开动画先按宿主全高再闪现到正常高度。
+                        editPreviewCardCache = Triple(finalW, finalH, metrics.density)
+                        if (factor <= 1f) return@runCatching
+                        val scaled = pairCtor.newInstance(finalW, finalH)
+                        L.sampled("edit_preview_size") {
+                            "event=appvault_edit_preview_size act=$activityName " +
+                                "${w}x${h}->${finalW}x${finalH} density=${metrics.density}"
+                        }
+                        return@intercept scaled
+                    }.onFailure { L.e("event=appvault_edit_preview_size_failed", it) }
+                    result
+                }
+            L.i("event=appvault_hook_installed target=CardSizeProvider#a(EditPreview)")
+            true
+        }.getOrElse {
+            L.e("event=appvault_edit_preview_size_hook_failed", it)
+            false
+        }
+    }
+
     private fun hookPreviewResize(
         cl: ClassLoader,
         className: String,
@@ -1096,6 +1459,11 @@ class AppVaultHooks(private val module: XposedInterface) {
     }
 
     private fun halfPreview(fragment: Any, containerField: Field, parentField: Field) {
+        val parent = parentField.get(fragment) as? View
+        val res = parent?.resources ?: return
+        // 减半是为手机端把过大的预览收窄；平板底部 sheet 的预览本就因窗口密度
+        // 被压低而偏小，再减半会更小，故仅对手机布局生效。
+        if (res.configuration.smallestScreenWidthDp >= 600) return
         val container = containerField.get(fragment) as? View ?: return
         val lp = container.layoutParams ?: return
         if (lp.width > 0 && lp.height > 0) {
@@ -1109,8 +1477,6 @@ class AppVaultHooks(private val module: XposedInterface) {
                 container.layoutParams = lp
             }
         }
-        val parent = parentField.get(fragment) as? View ?: return
-        val res = parent.resources
         val id = res.getIdentifier(
             "pa_edit_maml_container_height_os2",
             "dimen",
@@ -1745,6 +2111,10 @@ class AppVaultHooks(private val module: XposedInterface) {
 
     private fun isPhoneRecommendBinder(binder: Any?): Boolean =
         binderFragmentName(binder) == PICKER_HOME_RECOMMEND_FRAGMENT_CLASS
+
+    /** 最近一次编辑页预览卡尺寸 (宽px, 高px, 窗口密度)，用于弹层首测前收紧预览容器。 */
+    @Volatile
+    private var editPreviewCardCache: Triple<Int, Int, Float>? = null
 
     @Volatile
     private var mamlSupportPayField: Field? = null

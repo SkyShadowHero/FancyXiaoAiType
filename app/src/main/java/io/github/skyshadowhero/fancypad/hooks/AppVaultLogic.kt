@@ -186,6 +186,17 @@ internal object AppVaultLogic {
 
     fun shouldWidenSheet(kind: SheetKind): Boolean = kind != SheetKind.OTHER
 
+    /**
+     * 「更换小部件」与「编辑小部件」页：宽屏上宿主默认放成锚定 widget 的 Popup 弹窗
+     * （宽度写死 392dp、位置跟随 anchor 浮动），统一改为负一屏同款底部 sheet。
+     */
+    fun isReplaceWidgetSheet(activityClassName: String?): Boolean {
+        val name = activityClassName ?: return false
+        return name.contains("PickerReplaceWidget", ignoreCase = true) ||
+            name.contains("EditAppWidget", ignoreCase = true) ||
+            name.contains("EditMaml", ignoreCase = true)
+    }
+
     /** Never apply `pa_setting_fragment_height` to the widget picker sheet. */
     fun shouldFitSettingsSheetHeight(kind: SheetKind, pickerActive: Boolean): Boolean =
         kind == SheetKind.EDIT_OR_SETTINGS ||
