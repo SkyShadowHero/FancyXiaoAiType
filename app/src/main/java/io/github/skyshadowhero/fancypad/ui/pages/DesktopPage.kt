@@ -13,6 +13,7 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +27,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 「负一屏解锁」页：解锁平板负一屏。
@@ -48,6 +53,8 @@ fun DesktopPage(
     val context = LocalContext.current
     var requestingScope by remember { mutableStateOf(false) }
     var scopeSummary by remember { mutableStateOf("将系统桌面与智能助理加入 LSPosed 作用域") }
+    // 「解锁手机版小部件」打开时的付费提示弹窗。
+    var showPhoneWidgetsNotice by remember { mutableStateOf(false) }
 
     // 进页面时按已保存的设置补写一次：文件可能因为清理/换版本丢了，
     // 只要开关还是「开」，桌面重启后就该继续生效。
@@ -210,6 +217,8 @@ fun DesktopPage(
                         uiState.save { editor ->
                             editor.putBoolean(PrefKeys.HOME_PHONE_WIDGETS_ENABLED, checked)
                         }
+                        // 打开时提醒：平板没有主题商店，未购买的付费小组件点了会闪退。
+                        if (checked) showPhoneWidgetsNotice = true
                     },
                     title = "解锁手机版小部件",
                     summary = "推荐页与小部件列表改用手机端页面，并放开付费小部件（重启智能助理后生效）",
@@ -258,6 +267,29 @@ fun DesktopPage(
                         color = DsTheme.colorScheme.onBackgroundVariant,
                     )
                 }
+            }
+        }
+    }
+
+    // 开启「解锁手机版小部件」时的付费提示：平板没有主题商店，
+    // 未购买的付费小组件添加时没有购买跳转，会直接闪退。
+    GlassDialog(
+        show = showPhoneWidgetsNotice,
+        backdrop = LocalPageBackdrop.current,
+        title = "已解锁手机版小部件",
+        summary = "注意：未购买的小组件无法在平板上添加（平板没有主题商店）。请在其他设备购买后再添加，或搭配主题破解模块使用。",
+        onDismissRequest = { showPhoneWidgetsNotice = false },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            GlassDialogButton(
+                onClick = { showPhoneWidgetsNotice = false },
+                modifier = Modifier.weight(1f),
+                role = GlassDialogButtonRole.Primary,
+            ) {
+                Text(text = "知道了", style = MiuixTheme.textStyles.button)
             }
         }
     }

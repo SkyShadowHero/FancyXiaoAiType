@@ -1,6 +1,8 @@
 package io.github.skyshadowhero.fancypad.hooks
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.ColorStateList
@@ -468,6 +470,16 @@ class AppVaultHooks(private val module: XposedInterface) {
             markInstalled("EditPreviewCardSize")
         } else {
             markFailed("EditPreviewCardSize")
+        }
+
+        // 17) 付费小部件未购买时的兜底：详情页 checkIsBought 未购买会经
+        //     ActivityResultLauncher 跳主题商店 miui.thememanager.BuyWidget，
+        //     平板主题商店没有该 Activity，直接 ActivityNotFoundException 闪退。
+        //     开关打开时捕获后改为弹窗说明。
+        if (hookPaidWidgetBuyFallback(cl)) {
+            markInstalled("PaidWidgetBuyFallback")
+        } else {
+            markFailed("PaidWidgetBuyFallback")
         }
 
         if (ok > 0) installed = true
@@ -1414,6 +1426,65 @@ class AppVaultHooks(private val module: XposedInterface) {
             true
         }.getOrElse {
             L.e("event=appvault_edit_preview_size_hook_failed", it)
+            false
+        }
+    }
+
+    /**
+     * 付费小部件未购买时的兜底：详情页 `checkIsBought` 确认未购买后，经
+     * ActivityResultContract（`PickerDetailTransThemePayContract`）发起
+     * `miui.thememanager.BuyWidget`（包名 com.android.thememanager）跳转，
+     * 平板主题商店没有承接该 action 的 Activity，`ActivityNotFoundException`
+     * 直接把宿主闪退。开关（解锁手机版小部件）打开时捕获该异常并改为弹窗
+     * 提示「未购买的小组件无法添加」，其余异常照常抛出。
+     */
+    private fun hookPaidWidgetBuyFallback(cl: ClassLoader): Boolean {
+        return runCatching {
+            val cls = cl.loadClass(
+                "com.miui.personalassistant.picker.business.detail.PickerDetailFragment",
+            )
+            val method = cls.declaredMethods.firstOrNull {
+                it.name == "dataLoadingStatus" && it.parameterTypes.size == 1
+            } ?: error("PickerDetailFragment#dataLoadingStatus not found")
+            module.hook(method)
+                .setId("appvault_paid_widget_buy_fallback")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    try {
+                        chain.proceed()
+                    } catch (t: Throwable) {
+                        val notFound = generateSequence(t) { it.cause }
+                            .filterIsInstance<ActivityNotFoundException>()
+                            .firstOrNull()
+                        val fragment = chain.thisObject
+                        if (notFound == null || fragment == null) throw t
+                        HookPrefs.refreshAppVault(module)
+                        if (!HookPrefs.homePhoneWidgetsEnabled()) throw t
+                        val activity = runCatching {
+                            fragment.javaClass.getMethod("getActivity")
+                                .invoke(fragment) as? Activity
+                        }.getOrNull() ?: throw t
+                        L.i("event=appvault_paid_widget_buy_missing act=${activity.componentName}")
+                        activity.runOnUiThread {
+                            runCatching {
+                                AlertDialog.Builder(activity)
+                                    .setTitle("付费小部件")
+                                    .setMessage(
+                                        "未购买的小组件无法添加，请在其他设备购买，" +
+                                            "或搭配主题破解模块使用",
+                                    )
+                                    .setPositiveButton("知道了", null)
+                                    .show()
+                            }.onFailure {
+                                L.e("event=appvault_paid_widget_dialog_failed", it)
+                            }
+                        }
+                    }
+                }
+            L.i("event=appvault_hook_installed target=PickerDetailFragment#dataLoadingStatus")
+            true
+        }.getOrElse {
+            L.e("event=appvault_paid_widget_buy_hook_failed", it)
             false
         }
     }
