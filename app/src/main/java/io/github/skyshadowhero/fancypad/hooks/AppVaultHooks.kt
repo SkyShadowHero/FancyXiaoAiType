@@ -1746,7 +1746,31 @@ class AppVaultHooks(private val module: XposedInterface) {
     private fun isPhoneRecommendBinder(binder: Any?): Boolean =
         binderFragmentName(binder) == PICKER_HOME_RECOMMEND_FRAGMENT_CLASS
 
-    /** 手机版推荐页卡片在平板上铺满内容区时的目标宽度（px）。 */
+    @Volatile
+    private var mamlSupportPayField: Field? = null
+
+    /**
+     * 平板端宿主把付费小部件能力 `MamlConfigUtil` 的静态 Boolean 置为 false
+     * （仅手机 DeviceType 才读主题商店/桌面 `supportPaidWidget` 元数据），网络
+     * 拦截器随即给所有请求注入 supportPay=false，服务端对趣味装扮等付费主题组件
+     * 返回 32007（impl have no adapter version content，页面显示「正在努力适配中」）。
+     * 开启手机版小部件时放开该能力。字段名为混淆名（当前 `b`），按类型定位以适配版本。
+     */
+    private fun forceSupportPaidWidget(cl: ClassLoader): Boolean = runCatching {
+        var field = mamlSupportPayField
+        if (field == null) {
+            val cls = cl.loadClass("com.miui.personalassistant.maml.util.MamlConfigUtil")
+            field = cls.declaredFields.firstOrNull {
+                Modifier.isStatic(it.modifiers) && it.type == Boolean::class.javaObjectType
+            } ?: error("MamlConfigUtil supportPay field not found")
+            field.isAccessible = true
+            mamlSupportPayField = field
+        }
+        field.set(null, java.lang.Boolean.TRUE)
+        true
+    }.onFailure { L.e("event=appvault_phone_support_pay_failed", it) }.getOrDefault(false)
+
+    /** 手机版推荐页卡片在平板上的目标宽度（px），上限手机原宽 344dp。 */
     private fun phoneRecommendCardWidthPx(res: Resources): Int {
         val paneId = res.getIdentifier(
             "pa_layout_picker_activity_content_width",
@@ -2163,6 +2187,9 @@ class AppVaultHooks(private val module: XposedInterface) {
                                     )
                                 }
                                 if (json != null && phoneWidgetEnv) {
+                                    // 手机版小部件模式下放开付费小部件能力，避免服务端
+                                    // 对趣味装扮等付费主题组件返回 32007「正在努力适配中」。
+                                    forceSupportPaidWidget(cl)
                                     // 服务端还会按设备型号判断是否大屏，只改 terminal
                                     // 仍会下发平板卡片（钻石格 36 / 大卡 8 / 图片卡 27），
                                     // 手机版推荐页无法转换。这里把型号伪装成手机。
