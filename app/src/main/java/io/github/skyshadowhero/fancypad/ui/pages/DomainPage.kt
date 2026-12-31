@@ -174,6 +174,12 @@ private fun DomainPage(
             scaffoldPadding = scaffoldPadding,
         )
 
+        RouteDockRecent -> DockRecentPage(
+            uiState = uiState,
+            padding = padding,
+            scaffoldPadding = scaffoldPadding,
+        )
+
         RouteCaptionFeatures -> CaptionFeaturesPage(
             uiState = uiState,
             padding = padding,

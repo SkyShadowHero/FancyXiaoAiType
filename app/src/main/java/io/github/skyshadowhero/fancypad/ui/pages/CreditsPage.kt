@@ -98,6 +98,11 @@ fun CreditsPage(
                     summary = "页面骨架、转场与返回手势的参考",
                     onClick = { open("https://github.com/miuix-kotlin-multiplatform/miuix") },
                 )
+                ArrowPreference(
+                    title = "KeiHome",
+                    summary = "系统桌面 Dock 最近任务数量协议参考 · Apache-2.0",
+                    onClick = { open("https://github.com/hosizoraru/KeiHome") },
+                )
             }
         }
     }

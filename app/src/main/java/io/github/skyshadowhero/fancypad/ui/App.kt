@@ -176,6 +176,9 @@ class AppUiState {
 
     // ---- 负一屏小部件缩放（放在系统桌面域；100% = 优化默认大小）----
     var widgetZoomPercent by mutableStateOf(PrefKeys.HOME_WIDGET_ZOOM_DEFAULT)
+    // 系统桌面 Dock 右侧最近任务数量（0..10）
+    var homeDockRecentCount by mutableIntStateOf(PrefKeys.HOME_DOCK_RECENT_DEFAULT)
+    var homeDockRecentEnabled by mutableStateOf(PrefKeys.HOME_DOCK_RECENT_ENABLED_DEFAULT)
 
     // ---- 文件管理器键鼠（作用域 com.android.fileexplorer，全部默认关闭）----
     var fileMgrEnabled by mutableStateOf(PrefKeys.FILEMGR_ENABLED_DEFAULT)
@@ -636,6 +639,22 @@ private fun loadConfigInto(uiState: AppUiState) {
             PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT,
         )
     }.getOrDefault(PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT)
+    uiState.homePhoneWidgetsEnabled = p.runCatching {
+        getBoolean(
+            PrefKeys.HOME_PHONE_WIDGETS_ENABLED,
+            PrefKeys.HOME_PHONE_WIDGETS_ENABLED_DEFAULT,
+        )
+    }.getOrDefault(PrefKeys.HOME_PHONE_WIDGETS_ENABLED_DEFAULT)
+    uiState.homeDockRecentCount = p.runCatching {
+        getInt(PrefKeys.HOME_DOCK_RECENT_COUNT, PrefKeys.HOME_DOCK_RECENT_DEFAULT)
+    }.getOrDefault(PrefKeys.HOME_DOCK_RECENT_DEFAULT)
+        .coerceIn(PrefKeys.HOME_DOCK_RECENT_MIN, PrefKeys.HOME_DOCK_RECENT_MAX)
+    uiState.homeDockRecentEnabled = p.runCatching {
+        getBoolean(
+            PrefKeys.HOME_DOCK_RECENT_ENABLED,
+            PrefKeys.HOME_DOCK_RECENT_ENABLED_DEFAULT,
+        )
+    }.getOrDefault(PrefKeys.HOME_DOCK_RECENT_ENABLED_DEFAULT)
     uiState.widgetZoomPercent = p.runCatching {
         getFloat(PrefKeys.HOME_WIDGET_ZOOM_PERCENT, PrefKeys.HOME_WIDGET_ZOOM_DEFAULT)
     }.getOrDefault(PrefKeys.HOME_WIDGET_ZOOM_DEFAULT)

@@ -44,7 +44,7 @@ internal object AppIcons {
     val Phone: ImageVector = MiuixIcons.Symbol.PhoneIcon.toImageVector()
 
     /** 负一屏解锁域（语义别名）。 */
-    val Desktop: ImageVector = Phone
+    val Desktop: ImageVector = MiuixIcons.Symbol.Desktop.toImageVector()
 
     /** 平行窗口动画（平板动画修复）：左右分屏符号。 */
     val SplitScreenHorizontal: ImageVector = MiuixIcons.Symbol.IcSplitScreenHorizontal.toImageVector()

@@ -60,6 +60,9 @@ data object RouteParallel : NavKey
 /** 负一屏解锁 · 解锁平板负一屏（单页域，作用域 com.miui.home）。 */
 data object RouteDesktopUnlock : NavKey
 
+/** 系统桌面 Dock · 最近任务数量。 */
+data object RouteDockRecent : NavKey
+
 /** 小窗控制器 · 功能：总开关 + 各功能开关。 */
 data object RouteCaptionFeatures : NavKey
 
@@ -198,6 +201,15 @@ enum class AppScope(
         icon = AppIcons.Phone,
     ),
 
+    /** 系统桌面（`com.miui.home`）：Dock 最近任务数量等桌面原生能力。 */
+    SystemDesktop(
+        label = "系统桌面",
+        pkg = "com.miui.home",
+        pages = listOf(RouteDockRecent),
+        requiredScope = listOf("com.miui.home"),
+        icon = AppIcons.Desktop,
+    ),
+
     /** 带壳截图（com.miui.screenshot）：给平板补壳素材，让带壳按钮出现。 */
     Screenshot(
         label = "带壳截图",
@@ -239,6 +251,7 @@ fun NavKey.title(): String = when (this) {
     RouteCursorColors -> "颜色设置"
     RouteParallel -> "平板动画修复"
     RouteDesktopUnlock -> "负一屏与小部件"
+    RouteDockRecent -> "Dock 最近任务"
     RouteCaptionFeatures -> "功能"
     RouteCaptionButtons -> "按钮"
     RouteCaptionNewWindowApps -> "新窗口应用"
@@ -267,6 +280,7 @@ fun NavKey.icon(): ImageVector = when (this) {
     RouteFileManager -> AppIcons.List
     RouteScreenshotShell -> AppIcons.Import
     RouteCredits -> AppIcons.Info
+    RouteDockRecent -> AppIcons.Desktop
     else -> AppIcons.Info
 }
 

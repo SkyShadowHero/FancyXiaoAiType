@@ -72,6 +72,7 @@
 //   home_optimize=1  平板端负一屏优化（智能助理 Hook 使用，桌面侧保留兼容读取）
 //   home_phone_widgets=1   「解锁手机版小部件」：桌面手机版 4x1/2x1 小部件占格与比例适配
 //   home_shortcut_widgets=1 「解锁快捷功能小组件」：1x1 快捷卡片图标缩放与圆角
+//   home_dock_recent=0..10  系统桌面 Dock 右侧最近任务数量（0 关闭，默认 3）
 // 各开关独立；缺省/读不到都按关处理。旧文件只写 `home_unlock=1` 时照旧只打三处。
 //
 // ── 三、桌面已存在小部件占格迁移（home_phone_widgets=1）────────────────
@@ -80,6 +81,12 @@
 //   保持 widgetConfigSpan 不变以维持小部件比例/样式。普通 2x1 小部件、
 //   小部件堆叠容器（itemType=1003）与 AppWidget（itemType=4）不缩格。
 // 另对已存在、占位 1x1 但配置 2x2 的服务卡片同步 configSpan=1x1。
+//
+// ── 四、Dock 最近任务数量（home_dock_recent=0..10）────────────────────
+// 参考 KeiHome（https://github.com/hosizoraru/KeiHome ，Apache-2.0）的
+// HotSeatsConstants2.recommendMaxCount 方案：在 libapp.so 中按
+// HotSeatsConstants2.recommendMaxCount 的指令特征定位函数入口，改成直接返回
+// 配置的数量（0 隐藏最近应用）。0..10 超出范围忽略并回到默认 3。
 //
 // 定位 libapp.so 也改用特征匹配：只认映射开头为 AArch64 ELF 头、且可执行段里
 // 能命中上述特征的映射。任何一步失败都只跳过对应补丁，绝不把无关函数改坏。
@@ -147,6 +154,8 @@ struct Flags {
     bool widgetOptimize;  // 兼容旧 home_optimize 键
     bool phoneWidgets;    // 解锁手机版小部件：4x1/2x1 占格与布局适配
     bool shortcutWidgets; // 解锁快捷功能小组件：1x1 快捷卡片图标缩放/圆角
+    int dockRecent;       // Dock 最近任务数量 0..10（默认 3）
+    bool dockRecentEnabled; // Dock 最近任务数量补丁开关
 };
 
 struct PatternWord {
@@ -260,6 +269,35 @@ constexpr SiteSpec kSupportPASite = {
     "_isSupportPA/isPad->continue",
 };
 
+// HotSeatsConstants2.recommendMaxCount 函数入口序列（8 个桌面版本均一致，
+// 仅内部 bl 目标随版本变化）。命中后把入口两条指令改为 mov x0,#N; ret。
+constexpr PatternWord kDockRecentMaxWords[] = {
+    {0xa9bf79fdu, kExact},  // stp x29, x30, [x15, #-0x10]!
+    {0xaa0f03fdu, kExact},  // mov x29, x15
+    {0x94000000u, 0xfc000000u},  // bl _isLaptopMode
+    {0x372000a0u, kExact},  // tbnz w0, #4, +0x14
+    {0xd2800140u, kExact},  // mov x0, #10
+    {0xaa1d03efu, kExact},
+    {0xa8c179fdu, kExact},
+    {0xd65f03c0u, kExact},  // ret
+    {0x94000000u, 0xfc000000u},  // bl isPadModeDisplay
+    {0x362000a0u, kExact},  // tbz w0, #4, +0x14
+    {0xd2800000u, kExact},  // mov x0, #0
+    {0xaa1d03efu, kExact},
+    {0xa8c179fdu, kExact},
+    {0xd65f03c0u, kExact},
+    {0x94000000u, 0xfc000000u},  // bl isQsbOn
+    {0x362000a0u, kExact},  // tbz w0, #4, +0x14
+    {0xd2800060u, kExact},  // mov x0, #3
+    {0xaa1d03efu, kExact},
+};
+constexpr SiteSpec kDockRecentMaxSite = {
+    kDockRecentMaxWords,
+    static_cast<int>(sizeof(kDockRecentMaxWords) / sizeof(kDockRecentMaxWords[0])),
+    0,
+    "dock_recent_max",
+};
+
 struct ElfImage {
     uintptr_t base;        // 加载偏置（vaddr 0 对应的运行时地址）
     const ElfW(Phdr)* ph;  // 内存里的程序头表
@@ -278,17 +316,17 @@ struct ActiveSite {
 // fopen / malloc 等可能触发分配器锁的函数，所以绝不能在持有它时再进 madvise
 // hook 去等它（jemalloc 线程持锁调用 madvise → 死锁）。
 // g_state_mutex 只保护下面那几个小数组的内存拷贝，绝不跨系统调用/分配器。
-Flags g_flags = {false, false, 0, false, false, false};
+Flags g_flags = {false, false, 0, false, false, false, 3, false};
 bool g_active = false;
 pthread_mutex_t g_patch_mutex = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t g_state_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 uintptr_t g_libapp_base = 0;
-ActiveSite g_active_sites[4];
+ActiveSite g_active_sites[8];
 int g_active_count = 0;
 
 // 给 hook 快速路径看的已发布快照（只在 g_state_mutex 下读写）
-ActiveSite g_pub_sites[4];
+ActiveSite g_pub_sites[8];
 int g_pub_count = 0;
 int g_patched = 0;  // atomic：是否已经完成过一次 libapp 定位/打补丁
 
@@ -333,6 +371,13 @@ int read_flag_file(Flags* out) {
                 found = true;
             } else if (strncmp(line, "home_shortcut_widgets=", 22) == 0) {
                 out->shortcutWidgets = atoi(line + 22) != 0;
+                found = true;
+            } else if (strncmp(line, "home_dock_recent=", 17) == 0) {
+                const int value = atoi(line + 17);
+                if (value >= 0 && value <= 10) out->dockRecent = value;
+                found = true;
+            } else if (strncmp(line, "home_dock_recent_enabled=", 25) == 0) {
+                out->dockRecentEnabled = atoi(line + 25) != 0;
                 found = true;
             }
         }
@@ -1568,6 +1613,7 @@ bool candidate_has_required_pattern(uintptr_t base, const ElfImage& elf) {
     uintptr_t site = 0;
     if (g_flags.unlock && find_site(base, elf, kCanInterceptSite, &site)) return true;
     if (g_flags.optimize && find_site(base, elf, kSupportPASite, &site)) return true;
+    if (g_flags.dockRecentEnabled && find_site(base, elf, kDockRecentMaxSite, &site)) return true;
     return false;
 }
 
@@ -1721,6 +1767,22 @@ bool apply_branch_patch(uintptr_t site, const char* name, bool force_true, Activ
     return true;
 }
 
+bool apply_value_patch(uintptr_t site, uint32_t value, const char* name, ActiveSite* record) {
+    uint32_t current = 0;
+    memcpy(&current, reinterpret_cast<const void*>(site), sizeof(current));
+    if (current == value) {
+        LOGI("%s: already patched", name);
+    } else {
+        if (!write_code_word(site, value, name)) return false;
+        LOGI("%s: patched at %p (0x%08x -> 0x%08x)", name,
+             reinterpret_cast<void*>(site), current, value);
+    }
+    record->site = site;
+    record->replace = value;
+    record->name = name;
+    return true;
+}
+
 bool ensure_site_patched(const ActiveSite& s) {
     uint32_t current = 0;
     memcpy(&current, reinterpret_cast<const void*>(s.site), sizeof(current));
@@ -1796,6 +1858,27 @@ bool ensure_patched_locked() {
                                                &g_active_sites[count]);
             if (ok) ++count;
             LOGI("optimize done (variant=%d): %d/1", g_flags.optimizeVariant, ok ? 1 : 0);
+        }
+    }
+    if (g_flags.dockRecentEnabled && g_flags.dockRecent >= 0 && g_flags.dockRecent <= 10) {
+        uintptr_t site = 0;
+        if (!find_site(base, elf, kDockRecentMaxSite, &site)) {
+            LOGW("%s: pattern not found", kDockRecentMaxSite.name);
+        } else {
+            const uint32_t recent = static_cast<uint32_t>(g_flags.dockRecent);
+            const uint32_t mov = 0xd2800000u | ((recent & 0xffffu) << 5);
+            int ok_count = 0;
+            if (apply_value_patch(site, mov, "dock_recent/mov", &g_active_sites[count])) {
+                ++count;
+                ++ok_count;
+            }
+            if (ok_count == 1 &&
+                apply_value_patch(site + 4, 0xd65f03c0u, "dock_recent/ret",
+                                  &g_active_sites[count])) {
+                ++count;
+                ++ok_count;
+            }
+            LOGI("dock recent done: count=%d ok=%d/2", g_flags.dockRecent, ok_count);
         }
     }
 
@@ -2062,8 +2145,8 @@ int hook_madvise(void* addr, size_t len, int advice) {
         const uintptr_t start = reinterpret_cast<uintptr_t>(addr);
         const long ps = page_size();
         if ((start & static_cast<uintptr_t>(ps - 1)) == 0) {
-            uintptr_t pages[4];
-            const int n = snapshot_patch_pages(pages, 4);
+            uintptr_t pages[8];
+            const int n = snapshot_patch_pages(pages, 8);
             if (n > 0) {
                 const uintptr_t end = start + len;
                 bool overlap = false;
@@ -2099,8 +2182,8 @@ int hook_munmap(void* addr, size_t len) {
         const uintptr_t start = reinterpret_cast<uintptr_t>(addr);
         const long ps = page_size();
         if ((start & static_cast<uintptr_t>(ps - 1)) == 0) {
-            uintptr_t pages[4];
-            const int n = snapshot_patch_pages(pages, 4);
+            uintptr_t pages[8];
+            const int n = snapshot_patch_pages(pages, 8);
             if (n > 0) {
                 const uintptr_t end = start + len;
                 bool overlap = false;
@@ -2205,7 +2288,7 @@ int ensure_flags_loaded() {
     int result = __atomic_load_n(&g_active, __ATOMIC_ACQUIRE) ? kFlagsActive
                                                              : kFlagsUnavailable;
     if (result != kFlagsActive) {
-        Flags flags = {false, false, 0, false, false, false};
+        Flags flags = {false, false, 0, false, false, false, 3, false};
         const int found = read_flag_file(&flags);
         if (found && (flags.unlock || flags.optimize)) {
             g_flags = flags;

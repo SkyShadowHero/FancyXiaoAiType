@@ -109,8 +109,8 @@ fun ParallelPage(
                         uiState.parallelEnabled = checked
                         uiState.save { e -> e.putBoolean(PrefKeys.PARALLEL_ENABLED, checked) }
                     },
-                    title = "总开关",
-                    summary = "关闭时下面所有修复全部还原系统原行为；首页的小绿点也只认这一项",
+                    title = "平板动画修复开关",
+                    summary = "关闭时下面所有修复全部还原系统原行为",
                 )
             }
         }

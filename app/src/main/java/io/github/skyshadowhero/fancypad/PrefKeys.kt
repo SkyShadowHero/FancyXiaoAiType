@@ -838,6 +838,20 @@ object PrefKeys {
     const val HOME_WIDGET_ZOOM_MIN = 50f
     const val HOME_WIDGET_ZOOM_MAX = 200f
 
+    /**
+     * 系统桌面 Dock 右侧显示的最近任务数量（0..10，默认 10；0 关闭并隐藏分隔线）。
+     *
+     * 桌面 native 通过 home_unlock.conf 的 `home_dock_recent` 读取，重启桌面后生效。
+     */
+    const val HOME_DOCK_RECENT_COUNT = "home_dock_recent_count"
+    const val HOME_DOCK_RECENT_DEFAULT = 3
+    const val HOME_DOCK_RECENT_MIN = 0
+    const val HOME_DOCK_RECENT_MAX = 10
+
+    /** 「解锁 Dock 最近任务数量」总开关（默认关）。 */
+    const val HOME_DOCK_RECENT_ENABLED = "home_dock_recent_enabled"
+    const val HOME_DOCK_RECENT_ENABLED_DEFAULT = false
+
     // ==================================================================
     // 带壳截图（作用域 com.miui.screenshot）
     //
