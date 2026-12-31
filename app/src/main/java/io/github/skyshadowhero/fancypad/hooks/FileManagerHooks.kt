@@ -174,6 +174,9 @@ class FileManagerHooks(private val module: XposedInterface) {
     /** 是不是路径栏那个 RecyclerView（结果缓存，避免每次悬停都走父链）。 */
     private val pathBarCache = WeakHashMap<ViewGroup, Boolean>()
 
+    /** 是不是「选择文件」页面（文件选择器）的 RecyclerView。 */
+    private val pickerPageCache = WeakHashMap<ViewGroup, Boolean>()
+
     /** 按下层。 */
     private val pressValues = WeakHashMap<ViewGroup, Float>()
     private val pressTargets = WeakHashMap<ViewGroup, Float>()
@@ -544,7 +547,7 @@ class FileManagerHooks(private val module: XposedInterface) {
 
     /** 按下层：鼠标来源才跟踪（触摸走宿主 ripple）。 */
     private fun trackPressed(rv: ViewGroup, ev: MotionEvent) {
-        if (isSidebar(rv) || isPathBar(rv)) return
+        if (isSidebar(rv) || isPathBar(rv) || isPickerPage(rv)) return
         if (!HookPrefs.fileManagerEnabled() ||
             !runCatching { ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE) }
                 .getOrDefault(false)
@@ -615,7 +618,7 @@ class FileManagerHooks(private val module: XposedInterface) {
     private fun drawOverlay(rv: ViewGroup, canvas: Canvas) {
         statDraw++
         if (statDraw <= 2) flushStats()
-        if (isSidebar(rv) || isPathBar(rv)) return
+        if (isSidebar(rv) || isPathBar(rv) || isPickerPage(rv)) return
 
         val ctx = rv.context
         val density = ctx.resources.displayMetrics.density
@@ -837,7 +840,7 @@ class FileManagerHooks(private val module: XposedInterface) {
     // ------------------------------------------------------------------ 悬停
 
     private fun trackHover(rv: ViewGroup, ev: MotionEvent) {
-        if (isSidebar(rv) || isPathBar(rv)) return
+        if (isSidebar(rv) || isPathBar(rv) || isPickerPage(rv)) return
         when (ev.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
                 diagOnce("hover:${rv.javaClass.name}:${rv.id}") {
@@ -1499,6 +1502,24 @@ class FileManagerHooks(private val module: XposedInterface) {
 
     private fun isSidebar(rv: ViewGroup): Boolean =
         rv.id != 0 && rv.id == id(rv.context, ID_NAV_RV)
+
+    /**
+     * 「选择文件」页面（`com.android.fileexplorer.picker.PickMainNavigatorActivity`）
+     * 里那些分类卡片（文档 / 图片 / 视频…）是 RecyclerView 的 item，不是文件列表。
+     * 它自己已有宿主的按下反馈，不需要我们的 hover / 按下遮罩和图标跟随。
+     * 只在选择器 Activity 下跳过，正常的文件管理器页面行为不变。
+     */
+    private fun isPickerPage(rv: ViewGroup): Boolean = pickerPageCache.getOrPut(rv) {
+        runCatching {
+            var cur: Context? = rv.context
+            var guard = 0
+            while (cur != null && cur !is Activity && guard++ < 8) {
+                cur = (cur as? ContextWrapper)?.baseContext
+            }
+            val name = (cur as? Activity)?.javaClass?.name ?: return@runCatching false
+            name.startsWith("com.android.fileexplorer.picker.")
+        }.getOrDefault(false)
+    }
 
     /**
      * 路径栏（`PathGallery` 里那个横向 RecyclerView）也是 `RecyclerView`，

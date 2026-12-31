@@ -509,11 +509,13 @@ class AppMenuHooks(private val module: XposedInterface) {
         entries: List<GlassMenuOverlay.Entry>,
     ): Boolean {
         if (entries.isEmpty()) return false
-        val root = runCatching { anchor?.rootView ?: content.rootView }.getOrNull() ?: return false
-        val rootLocation = IntArray(2).also { root.getLocationOnScreen(it) }
+        val root = runCatching { hostRoot(anchor, content) }.getOrNull() ?: return false
+        // 覆盖层是铺满整屏的 window，坐标必须用屏幕坐标；用 root 相对坐标在
+        // 分屏 / 平行窗口 / showAtLocation(parent=null) 的应用里会被减成 0,0，
+        // 菜单就跑到左上角去了。
         val location = IntArray(2).also { content.getLocationOnScreen(it) }
-        val left = (location[0] - rootLocation[0]).toFloat().coerceIn(0f, root.width.toFloat())
-        val top = (location[1] - rootLocation[1]).toFloat().coerceIn(0f, root.height.toFloat())
+        val left = location[0].toFloat()
+        val top = location[1].toFloat()
         val bounds = Rect(left, top, left, top)
         val hostDecor = runCatching { content.rootView }.getOrNull()
         hostDecor?.alpha = 0f
@@ -557,7 +559,7 @@ class AppMenuHooks(private val module: XposedInterface) {
         synchronized(presentingPopups) { if (presentingPopups[popup] == true) return }
         // 必须挂到 **Activity 的 DecorView** 上：弹窗内容的 rootView 是 PopupDecorView，
         // 宿主一 dismiss 就 detach，覆盖层会跟着被杀，200ms 淡出根本跑不完。
-        val root = runCatching { anchor?.rootView ?: content.rootView }.getOrNull() ?: return
+        val root = runCatching { hostRoot(anchor, content) }.getOrNull() ?: return
 
         val rows = menuRows(list)
         val labels = rows.map { rowLabel(it) }
@@ -575,10 +577,14 @@ class AppMenuHooks(private val module: XposedInterface) {
             return
         }
 
-        val rootLocation = IntArray(2).also { root.getLocationOnScreen(it) }
         val location = IntArray(2).also { content.getLocationOnScreen(it) }
-        val left = (location[0] - rootLocation[0]).toFloat().coerceIn(0f, root.width.toFloat())
-        val top = (location[1] - rootLocation[1]).toFloat().coerceIn(0f, root.height.toFloat())
+        // 同上：覆盖层是全屏 window，anchor 用屏幕坐标，不能再减 rootLocation。
+        // 分屏 / 平行窗口里宿主 root 不在 (0,0)，减完就会跑到左上角。
+        val left = location[0].toFloat()
+        val top = location[1].toFloat()
+        val display = content.resources.displayMetrics
+        val screenWidth = display.widthPixels.toFloat()
+        val screenHeight = display.heightPixels.toFloat()
         // 锚点用宿主弹窗的**左上角这一个点**，不要整块矩形：Miuix 的弧线动画在
         // 「锚点被面板完全包住」时会把起点放在锚点中心，看起来就像从面板中间/右上冒出来。
         // 只改 WebView：左右保持原来的锚点，上下放到屏幕正中。
@@ -587,12 +593,12 @@ class AppMenuHooks(private val module: XposedInterface) {
         val bounds = if (webViewMenu) {
             // 按「菜单相对鼠标的方向」选起手角：鼠标在菜单下方 → 取菜单底边（从下往上弹），
             // 在上方 → 取顶边；鼠标在菜单右侧 → 取右边缘，左侧 → 左边缘。
-            val px = lastPointerX - rootLocation[0]
-            val py = lastPointerY - rootLocation[1]
+            val px = lastPointerX
+            val py = lastPointerY
             val right = left + content.width
             val bottom = top + content.height
             val usable = !lastPointerX.isNaN() && !lastPointerY.isNaN() &&
-                px > root.width * 0.15f && py > root.height * 0.15f
+                px > screenWidth * 0.15f && py > screenHeight * 0.15f
             if (usable) {
                 val anchorX = when {
                     px < left -> left
@@ -609,18 +615,18 @@ class AppMenuHooks(private val module: XposedInterface) {
                 // 拿不到鼠标位置：退回上下居中
                 val density = content.resources.displayMetrics.density
                 val estimatedHeight = rows.size * 44f * density + 16f * density
-                val midY = root.height / 2f
+                val midY = screenHeight / 2f
                 val targetTop = (midY - estimatedHeight / 2f)
-                    .coerceIn(0f, (root.height - estimatedHeight).coerceAtLeast(0f))
+                    .coerceIn(0f, (screenHeight - estimatedHeight).coerceAtLeast(0f))
                 Rect(left, targetTop, left, targetTop)
             }
         } else {
             val hostBottom = top + content.height
-            val anchorY = if (hostBottom > root.height / 2f) hostBottom else top
+            val anchorY = if (hostBottom > screenHeight / 2f) hostBottom else top
             // 屏幕右半边的菜单会用 Ltr（从右缘起手）；Ltr 下 Miuix 把面板右缘对齐锚点，
             // 直接给 host.left 会整块往左偏一个菜单宽。这里改给 host.right，位置才回到原处。
             val hostRight = left + content.width
-            val anchorX = if (hostRight > root.width / 2f) hostRight else left
+            val anchorX = if (hostRight > screenWidth / 2f) hostRight else left
             Rect(anchorX, anchorY, anchorX, anchorY)
         }
 
@@ -725,6 +731,19 @@ class AppMenuHooks(private val module: XposedInterface) {
             context = context.baseContext
         }
         return context as? Activity
+    }
+
+    /**
+     * 覆盖层挂载点：有 anchor 时仍挂在 anchor 所在窗口的根（Activity 的 DecorView /
+     * Dialog 的根），保持弹窗原有层级。
+     *
+     * `showAtLocation(parent=null)` 时 anchor 为空，`content.rootView` 是 PopupDecorView ——
+     * 不能拿它当根：它的 location 就是菜单自己的 location，算出来锚点是 (0,0)，
+     * 菜单会跑到左上角。这时从 content 的 context 找 Activity 的 DecorView。
+     */
+    private fun hostRoot(anchor: View?, content: View): View? {
+        anchor?.let { runCatching { it.rootView }.getOrNull() }?.let { return it }
+        return findActivity(content)?.window?.decorView ?: content.rootView
     }
 
     private fun openGlassMenu(

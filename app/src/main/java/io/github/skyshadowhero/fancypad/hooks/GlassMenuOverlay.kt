@@ -240,7 +240,10 @@ internal class GlassMenuOverlay(private val hostView: View) {
             entries = list
             anchorRect = bounds
             // 面板落在屏幕右半边 → 从右缘起手；左半边 → 从左缘起手。
-            layoutDirection = if (bounds.center.x > hostView.width / 2f) {
+            // 用屏幕宽度而不是宿主 root 宽度：分屏 / 小窗里 root 宽度小于屏幕，
+            // 拿它比较会把左半屏的菜单误判成右半屏。
+            val screenWidth = hostView.resources.displayMetrics.widthPixels.toFloat()
+            layoutDirection = if (bounds.center.x > screenWidth / 2f) {
                 LayoutDirection.Ltr
             } else {
                 LayoutDirection.Rtl
