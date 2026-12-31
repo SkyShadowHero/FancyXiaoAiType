@@ -453,6 +453,7 @@ class XposedEntry : XposedModule() {
         // 不 reset 的话 installWithRetry("sysui_*") 会直接早退。
         embeddingHooks.resetInstalled()
         captionHooks.resetInstalled()
+        fileManagerHooks.resetInstalled()
         appVaultHooks.resetInstalled()
         homeHooks.resetInstalled()
         screenshotHooks.resetInstalled()

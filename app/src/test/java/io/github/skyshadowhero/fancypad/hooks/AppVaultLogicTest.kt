@@ -85,6 +85,36 @@ class AppVaultLogicTest {
     }
 
     @Test
+    fun computeDesktopSpan_halves4x1And2x1AndKeepsHostSpan() {
+        // 4x1 / 2x1 在平板上没有被宿主减半，桌面端需要各缩一半。
+        assertEquals(2 to 1, AppVaultLogic.computeDesktopSpan(4, 1, 4, 1))
+        assertEquals(1 to 1, AppVaultLogic.computeDesktopSpan(2, 1, 2, 1))
+        // 宿主已经减半的规格保持 host span。
+        assertEquals(1 to 1, AppVaultLogic.computeDesktopSpan(2, 2, 1, 1))
+        assertEquals(2 to 1, AppVaultLogic.computeDesktopSpan(4, 2, 2, 1))
+        assertEquals(1 to 2, AppVaultLogic.computeDesktopSpan(1, 2, 1, 2))
+        assertEquals(2 to 2, AppVaultLogic.computeDesktopSpan(4, 4, 2, 2))
+        assertEquals(4 to 2, AppVaultLogic.computeDesktopSpan(8, 4, 4, 2))
+        // 缺失 host span 时回退到 config span。
+        assertEquals(1 to 1, AppVaultLogic.computeDesktopSpan(1, 1, 0, 0))
+        assertNull(AppVaultLogic.computeDesktopSpan(0, 0, 0, 0))
+    }
+
+    @Test
+    fun shouldSyncDesktopConfigSpan_onlyWhenAspectRatioUnchanged() {
+        // 快捷功能 / 手机 2x2 缩成桌面 1x1：比例不变，可同步 configSpan。
+        assertTrue(AppVaultLogic.shouldSyncDesktopConfigSpan(2, 2, 1, 1))
+        assertTrue(AppVaultLogic.shouldSyncDesktopConfigSpan(4, 2, 2, 1))
+        assertTrue(AppVaultLogic.shouldSyncDesktopConfigSpan(8, 4, 4, 2))
+        // 4x1→2x1、2x1→1x1 比例改变，configSpan 必须保留原值。
+        assertFalse(AppVaultLogic.shouldSyncDesktopConfigSpan(4, 1, 2, 1))
+        assertFalse(AppVaultLogic.shouldSyncDesktopConfigSpan(2, 1, 1, 1))
+        assertFalse(AppVaultLogic.shouldSyncDesktopConfigSpan(2, 3, 1, 2))
+        assertFalse(AppVaultLogic.shouldSyncDesktopConfigSpan(4, 3, 2, 2))
+        assertFalse(AppVaultLogic.shouldSyncDesktopConfigSpan(0, 2, 1, 1))
+    }
+
+    @Test
     fun classifySheetKind_classifiesActivities() {
         assertEquals(SheetKind.OVERLAY_OR_UNKNOWN, AppVaultLogic.classifySheetKind(null))
         assertEquals(SheetKind.OVERLAY_OR_UNKNOWN, AppVaultLogic.classifySheetKind(""))

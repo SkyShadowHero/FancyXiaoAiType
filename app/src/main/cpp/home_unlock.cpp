@@ -69,8 +69,17 @@
 // 内容：
 //   home_unlock=1    允许平板滑出负一屏（上面三处）
 //   home_entry=1     解锁桌面「智能助理设置」等入口（上面一处）
-//   home_optimize=1  智能助理小部件网格优化开关（由智能助理自己的 Hook 读取）
-// 两项独立；缺省/读不到都按关处理。旧文件只写 `home_unlock=1` 时照旧只打三处。
+//   home_optimize=1  平板端负一屏优化（智能助理 Hook 使用，桌面侧保留兼容读取）
+//   home_phone_widgets=1   「解锁手机版小部件」：桌面手机版 4x1/2x1 小部件占格与比例适配
+//   home_shortcut_widgets=1 「解锁快捷功能小组件」：1x1 快捷卡片图标缩放与圆角
+// 各开关独立；缺省/读不到都按关处理。旧文件只写 `home_unlock=1` 时照旧只打三处。
+//
+// ── 三、桌面已存在小部件占格迁移（home_phone_widgets=1）────────────────
+// 只处理 MAML 手机版小部件（itemType=19）：
+//   widgetConfigSpan=4x1 -> span=2x1；widgetConfigSpan=2x1 -> span=1x1，
+//   保持 widgetConfigSpan 不变以维持小部件比例/样式。普通 2x1 小部件、
+//   小部件堆叠容器（itemType=1003）与 AppWidget（itemType=4）不缩格。
+// 另对已存在、占位 1x1 但配置 2x2 的服务卡片同步 configSpan=1x1。
 //
 // 定位 libapp.so 也改用特征匹配：只认映射开头为 AArch64 ELF 头、且可执行段里
 // 能命中上述特征的映射。任何一步失败都只跳过对应补丁，绝不把无关函数改坏。
@@ -93,8 +102,10 @@
 // 权限，com.miui.home 又拿到了 MANAGE_EXTERNAL_STORAGE，可以直接读。
 
 #include <android/log.h>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <elf.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
 #include <link.h>
@@ -104,9 +115,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
+#include <zlib.h>
+
+#include <string>
+#include <vector>
 
 #define TAG "FancyPadHome"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -127,6 +144,9 @@ struct Flags {
     bool unlock;          // 滑出负一屏（旧三处）
     bool optimize;        // 解锁「智能助理设置」（新增一处）
     int optimizeVariant;  // 仅调试用：0=放行 isPad（默认），1=直接返回 true
+    bool widgetOptimize;  // 兼容旧 home_optimize 键
+    bool phoneWidgets;    // 解锁手机版小部件：4x1/2x1 占格与布局适配
+    bool shortcutWidgets; // 解锁快捷功能小组件：1x1 快捷卡片图标缩放/圆角
 };
 
 struct PatternWord {
@@ -258,7 +278,7 @@ struct ActiveSite {
 // fopen / malloc 等可能触发分配器锁的函数，所以绝不能在持有它时再进 madvise
 // hook 去等它（jemalloc 线程持锁调用 madvise → 死锁）。
 // g_state_mutex 只保护下面那几个小数组的内存拷贝，绝不跨系统调用/分配器。
-Flags g_flags = {false, false, 0};
+Flags g_flags = {false, false, 0, false, false, false};
 bool g_active = false;
 pthread_mutex_t g_patch_mutex = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t g_state_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -271,6 +291,9 @@ int g_active_count = 0;
 ActiveSite g_pub_sites[4];
 int g_pub_count = 0;
 int g_patched = 0;  // atomic：是否已经完成过一次 libapp 定位/打补丁
+
+bool g_widget_migration_running = false;
+bool g_widget_migration_done = false;
 
 long page_size() {
     const long ps = sysconf(_SC_PAGESIZE);
@@ -301,10 +324,16 @@ int read_flag_file(Flags* out) {
                 out->optimize = atoi(line + 11) != 0;
                 found = true;
             } else if (strncmp(line, "home_optimize=", 14) == 0) {
-                // 小部件网格开关，桌面侧这里不使用
+                out->widgetOptimize = atoi(line + 14) != 0;
                 found = true;
             } else if (strncmp(line, "home_optimize_variant=", 22) == 0) {
                 out->optimizeVariant = atoi(line + 22);
+            } else if (strncmp(line, "home_phone_widgets=", 19) == 0) {
+                out->phoneWidgets = atoi(line + 19) != 0;
+                found = true;
+            } else if (strncmp(line, "home_shortcut_widgets=", 22) == 0) {
+                out->shortcutWidgets = atoi(line + 22) != 0;
+                found = true;
             }
         }
         if (found) return 1;
@@ -330,6 +359,1139 @@ bool is_home_process() {
     if (strncmp(cmdline, kHome, strlen(kHome)) != 0) return false;
     char next = cmdline[strlen(kHome)];
     return next == '\0' || next == ':';
+}
+
+// ---------------- 桌面已存在小部件占格迁移 ----------------
+//
+// 桌面包是 Flutter AOT，已有小部件的占格保存在 favorites 表：
+// spanX/spanY 决定占几格，widgetConfigSpanX/Y 是宿主原始配置规格。
+// 在桌面进程启动、加载数据库之前直接迁移已有行：
+//   4x1 -> 2x1、2x1 -> 1x1（保持 widgetConfigSpan 不变，维持小部件比例）；
+//   2x2 配置 + 1x1 占位的快捷卡片同步 configSpan 为 1x1（比例不变）。
+//
+// libapp_launcher.so 已依赖 libmisqlite3.so，桌面进程里可直接 dlopen。
+// 只修改桌面自己的数据库（uid 与桌面进程一致），不碰负一屏数据。
+
+struct SqliteApi {
+    int (*open_v2)(const char*, void**, int, const char*);
+    int (*close)(void*);
+    int (*exec)(void*, const char*, void*, void*, void**);
+    int (*busy_timeout)(void*, int);
+};
+
+void widget_migrate_log(const char* msg) {
+    int fd = open("/data/user_de/0/com.miui.home/files/fancypad-widget-diag.txt",
+                  O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) {
+        fd = open("/data/data/com.miui.home/files/fancypad-widget-diag.txt",
+                  O_WRONLY | O_CREAT | O_APPEND, 0644);
+    }
+    if (fd < 0) return;
+    char buf[384];
+    const int n = snprintf(buf, sizeof(buf), "%s\n", msg);
+    if (n > 0) {
+        const size_t to_write = static_cast<size_t>(n) < sizeof(buf) ? static_cast<size_t>(n) : sizeof(buf) - 1;
+        (void)write(fd, buf, to_write);
+    }
+    close(fd);
+}
+
+constexpr int kSqliteOpenReadWrite = 0x00000002;
+constexpr int kSqliteOpenFullMutex = 0x00010000;
+
+constexpr const char* kWidgetSpanSql =
+    "UPDATE favorites SET spanX = CASE "
+    "WHEN widgetConfigSpanX = 4 AND widgetConfigSpanY = 1 THEN 2 "
+    "WHEN widgetConfigSpanX = 2 AND widgetConfigSpanY = 1 THEN 1 "
+    "ELSE spanX END, "
+    "spanY = 1 "
+    "WHERE itemType = 19 AND spanY = 1 AND "
+    "((widgetConfigSpanX = 4 AND widgetConfigSpanY = 1 AND spanX != 2) OR "
+    "(widgetConfigSpanX = 2 AND widgetConfigSpanY = 1 AND spanX != 1));";
+
+// 已存在的快捷功能服务卡片：占位 1x1，但配置规格仍是 2x2，视觉按 2x2 绘制；
+// 2x2 -> 1x1 宽高比不变，可以安全同步 configSpan。普通 2x1 小部件不受影响。
+constexpr const char* kWidgetConfigSql =
+    "UPDATE favorites SET widgetConfigSpanX = 1, widgetConfigSpanY = 1 "
+    "WHERE itemType = 4 AND spanX = 1 AND spanY = 1 "
+    "AND widgetConfigSpanX = 2 AND widgetConfigSpanY = 2;";
+
+// ---------------- 桌面 MAML 小部件资源微调 ----------------
+// 纯视觉问题无法只靠占格解决，按开关分成两类：
+// 「解锁手机版小部件」（widget_2x1 / widget_4x1 手机版资源）：
+//  1. 2x1 手机版 MAML 被缩到 1x1 占位后，manifest 把 2:1 设计压进 1x1 格子；
+//     这里把可用高度改成 #view_width / 2 并垂直居中；4x1 手机版被缩到 2x1 时
+//     同理改成 #view_width / 4 并垂直居中，保持手机原比例。
+//     两者圆角按手机原 capsule_rect 设成大圆角（半径 = 卡片高度 / 2）。
+// 「解锁快捷功能小组件」（widget_1x1 快捷卡片）：
+//  2. 图标占满整格的快捷卡片缩到 0.48 格居中，并补应用图标圆角，
+//     与桌面应用图标大小一致。
+// 只修改桌面自己的 MAML 缓存 zip（启动时），重复执行幂等。
+
+void append_u16(std::vector<uint8_t>& out, uint16_t v) {
+    out.push_back(static_cast<uint8_t>(v & 0xff));
+    out.push_back(static_cast<uint8_t>((v >> 8) & 0xff));
+}
+
+void append_u32(std::vector<uint8_t>& out, uint32_t v) {
+    out.push_back(static_cast<uint8_t>(v & 0xff));
+    out.push_back(static_cast<uint8_t>((v >> 8) & 0xff));
+    out.push_back(static_cast<uint8_t>((v >> 16) & 0xff));
+    out.push_back(static_cast<uint8_t>((v >> 24) & 0xff));
+}
+
+uint16_t read_u16(const uint8_t* p) {
+    return static_cast<uint16_t>(p[0] | (p[1] << 8));
+}
+
+uint32_t read_u32(const uint8_t* p) {
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+           (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+
+std::string replace_all_str(std::string s, const std::string& from, const std::string& to) {
+    if (from.empty()) return s;
+    size_t pos = 0;
+    while ((pos = s.find(from, pos)) != std::string::npos) {
+        s.replace(pos, from.size(), to);
+        pos += to.size();
+    }
+    return s;
+}
+
+bool inflate_raw(const uint8_t* src, size_t src_len, std::vector<uint8_t>& out,
+                 size_t expected_len) {
+    out.assign(expected_len + 1, 0);
+    z_stream zs{};
+    if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) return false;
+    zs.next_in = const_cast<Bytef*>(reinterpret_cast<const Bytef*>(src));
+    zs.avail_in = static_cast<uInt>(src_len);
+    zs.next_out = reinterpret_cast<Bytef*>(out.data());
+    zs.avail_out = static_cast<uInt>(out.size());
+    const int rc = inflate(&zs, Z_FINISH);
+    const size_t total = zs.total_out;
+    inflateEnd(&zs);
+    if (rc != Z_STREAM_END) return false;
+    out.resize(total);
+    return true;
+}
+
+bool is_maml_metadata_tag(const std::string& tag) {
+    static const char* kMeta[] = {
+        "Var", "VariableBinders", "ExternalCommands", "Function",
+        "AnimConfig", "FolmeConfig", "FolmeState", "Permanence",
+        "VariableArray", "Triggers", "Trigger", "Action", "StringVar",
+    };
+    for (const char* m : kMeta) {
+        if (tag == m) return true;
+    }
+    return false;
+}
+
+bool is_maml_tag_delim(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '/' || c == '>';
+}
+
+// 找标签结束的 '>'，跳过属性引号内的内容。
+size_t find_tag_end(const std::string& s, size_t pos, size_t limit) {
+    bool in_double = false;
+    bool in_single = false;
+    for (size_t i = pos; i < limit; ++i) {
+        const char c = s[i];
+        if (in_double) {
+            if (c == '"') in_double = false;
+            continue;
+        }
+        if (in_single) {
+            if (c == '\'') in_single = false;
+            continue;
+        }
+        if (c == '"') {
+            in_double = true;
+            continue;
+        }
+        if (c == '\'') {
+            in_single = true;
+            continue;
+        }
+        if (c == '>') return i;
+    }
+    return std::string::npos;
+}
+
+struct RootChild {
+    size_t start;
+    size_t end;
+    std::string name;
+};
+
+// 解析 <Widget> 下的直接子节点区间。
+bool parse_root_children(const std::string& s, size_t begin, size_t end,
+                         std::vector<RootChild>* out) {
+    size_t i = begin;
+    while (i < end) {
+        while (i < end && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) {
+            ++i;
+        }
+        if (i >= end) break;
+        if (i + 4 <= end && s.compare(i, 4, "<!--") == 0) {
+            const size_t c = s.find("-->", i + 4);
+            if (c == std::string::npos || c + 3 > end) return false;
+            i = c + 3;
+            continue;
+        }
+        if (s[i] != '<') return false;
+        if (i + 1 < end && s[i + 1] == '/') return false;
+        size_t ns = i + 1;
+        if (ns < end && s[ns] == '?') {
+            const size_t c = s.find("?>", ns + 1);
+            if (c == std::string::npos || c + 2 > end) return false;
+            i = c + 2;
+            continue;
+        }
+        size_t ne = ns;
+        while (ne < end && !is_maml_tag_delim(s[ne])) ++ne;
+        if (ne == ns) return false;
+        const std::string name = s.substr(ns, ne - ns);
+        const size_t te = find_tag_end(s, ne, end);
+        if (te == std::string::npos) return false;
+        const bool self_closing = te > ns && s[te - 1] == '/';
+        if (self_closing) {
+            out->push_back(RootChild{i, te + 1, name});
+            i = te + 1;
+            continue;
+        }
+        int depth = 1;
+        size_t scan = te + 1;
+        while (scan < end && depth > 0) {
+            const size_t lt = s.find('<', scan);
+            if (lt == std::string::npos || lt >= end) return false;
+            if (lt + 4 <= end && s.compare(lt, 4, "<!--") == 0) {
+                const size_t c = s.find("-->", lt + 4);
+                if (c == std::string::npos || c + 3 > end) return false;
+                scan = c + 3;
+                continue;
+            }
+            if (lt + 9 <= end && s.compare(lt, 9, "<![CDATA[") == 0) {
+                const size_t c = s.find("]]>", lt + 9);
+                if (c == std::string::npos || c + 3 > end) return false;
+                scan = c + 3;
+                continue;
+            }
+            const bool closing = lt + 1 < end && s[lt + 1] == '/';
+            const size_t n2 = lt + (closing ? 2 : 1);
+            size_t e2 = n2;
+            while (e2 < end && !is_maml_tag_delim(s[e2])) ++e2;
+            if (e2 == n2) {
+                scan = lt + 1;
+                continue;
+            }
+            const std::string nm = s.substr(n2, e2 - n2);
+            const size_t ke = find_tag_end(s, e2, end);
+            if (ke == std::string::npos) return false;
+            if (nm == name) {
+                if (closing) {
+                    --depth;
+                } else if (s[ke - 1] != '/') {
+                    ++depth;
+                }
+            }
+            scan = ke + 1;
+        }
+        if (depth != 0) return false;
+        out->push_back(RootChild{i, scan, name});
+        i = scan;
+    }
+    return true;
+}
+
+bool find_root_content(const std::string& manifest, size_t* content_start,
+                       size_t* content_end) {
+    const size_t widget = manifest.find("<Widget");
+    if (widget == std::string::npos) return false;
+    const size_t gt = find_tag_end(manifest, widget + 7, manifest.size());
+    if (gt == std::string::npos) return false;
+    const size_t close = manifest.rfind("</Widget>");
+    if (close == std::string::npos || close <= gt) return false;
+    *content_start = gt + 1;
+    *content_end = close;
+    return true;
+}
+
+bool erase_wrapper_group(std::string& manifest) {
+    const char* vars[] = {"fancy_1x1_height", "fancy_4x1_height"};
+    std::string open;
+    size_t pos = std::string::npos;
+    for (const char* var : vars) {
+        open = std::string("\n    <Group y=\"((#fancy_orig_h - #") + var +
+               ") / 2)\" w=\"#view_width\" h=\"#" + var + "\">\n";
+        pos = manifest.find(open);
+        if (pos != std::string::npos) break;
+    }
+    if (pos == std::string::npos) return false;
+    int depth = 1;
+    size_t scan = pos + open.size();
+    size_t close_start = std::string::npos;
+    size_t close_end = std::string::npos;
+    while (scan < manifest.size() && depth > 0) {
+        const size_t lt = manifest.find('<', scan);
+        if (lt == std::string::npos) break;
+        if (manifest.compare(lt, 4, "<!--") == 0) {
+            const size_t c = manifest.find("-->", lt + 4);
+            if (c == std::string::npos) break;
+            scan = c + 3;
+            continue;
+        }
+        const bool closing = lt + 1 < manifest.size() && manifest[lt + 1] == '/';
+        const size_t n2 = lt + (closing ? 2 : 1);
+        size_t e2 = n2;
+        while (e2 < manifest.size() && !is_maml_tag_delim(manifest[e2])) ++e2;
+        if (e2 == n2) {
+            scan = lt + 1;
+            continue;
+        }
+        const std::string nm = manifest.substr(n2, e2 - n2);
+        const size_t ke = find_tag_end(manifest, e2, manifest.size());
+        if (ke == std::string::npos) break;
+        if (nm == "Group") {
+            if (closing) {
+                --depth;
+                if (depth == 0) {
+                    close_start = lt;
+                    close_end = ke + 1;
+                    break;
+                }
+            } else if (manifest[ke - 1] != '/') {
+                ++depth;
+            }
+        }
+        scan = ke + 1;
+    }
+    if (close_start == std::string::npos) return false;
+    manifest.erase(close_start, close_end - close_start);
+    manifest.erase(pos, open.size());
+    return true;
+}
+
+bool erase_line_containing(std::string& s, const char* needle) {
+    const size_t p = s.find(needle);
+    if (p == std::string::npos) return false;
+    size_t line_start = s.rfind('\n', p);
+    line_start = (line_start == std::string::npos) ? 0 : line_start + 1;
+    size_t line_end = s.find('\n', p);
+    if (line_end == std::string::npos) {
+        line_end = s.size();
+    } else {
+        ++line_end;
+    }
+    s.erase(line_start, line_end - line_start);
+    return true;
+}
+
+// 撤销任意旧版补丁（v1/v2/v3），回到原始 manifest 结构后统一按 v4 重新处理。
+std::string get_tag_attr(const std::string& tag, const char* attr);
+bool set_tag_attr(std::string& manifest, size_t tag_start, size_t gt, const char* attr,
+                  const std::string& value);
+
+bool undo_layer_shift(std::string& manifest) {
+    bool changed = false;
+    std::vector<std::pair<size_t, size_t>> tags;
+    size_t pos = 0;
+    while ((pos = manifest.find("<Layer", pos)) != std::string::npos) {
+        const size_t gt = find_tag_end(manifest, pos + 6, manifest.size());
+        if (gt == std::string::npos) break;
+        tags.push_back({pos, gt});
+        pos = gt + 1;
+    }
+    const char* vars[] = {"fancy_1x1_height", "fancy_4x1_height"};
+    for (auto it = tags.rbegin(); it != tags.rend(); ++it) {
+        const std::string tag = manifest.substr(it->first, it->second - it->first + 1);
+        const std::string y = get_tag_attr(tag, "y");
+        if (y.find("#fancy_orig_h") == std::string::npos) continue;
+        std::string new_y = "0";
+        for (const char* var : vars) {
+            const std::string off = "((#fancy_orig_h - #" + std::string(var) + ") / 2)";
+            const std::string suffix = " + " + off + ")";
+            if (y.size() > suffix.size() && y.compare(0, 2, "((") == 0 &&
+                y.compare(y.size() - suffix.size(), suffix.size(), suffix) == 0) {
+                new_y = y.substr(2, y.size() - 2 - suffix.size());
+                break;
+            }
+            if (y == off) {
+                new_y = "0";
+                break;
+            }
+        }
+        if (new_y.empty()) new_y = "0";
+        if (set_tag_attr(manifest, it->first, it->second, "y", new_y)) changed = true;
+    }
+    return changed;
+}
+
+bool undo_any_letterbox(std::string& manifest) {
+    bool changed = false;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_orig_h\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_1x1_height\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_4x1_height\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_layout_v2\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_layout_v3\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_layout_v4_2\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_layout_v4_4\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_layout_v5_2\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_layout_v5_4\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_layout_v6_2\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_layout_v6_4\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_layout_v7_2\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_layout_v7_4\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_layout_v8_2\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_layout_v8_4\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_layout_v9_2\"")) changed = true;
+    if (erase_line_containing(manifest, "<Var name=\"fancy_layout_v9_4\"")) changed = true;
+    if (erase_wrapper_group(manifest)) changed = true;
+    if (undo_layer_shift(manifest)) changed = true;
+    if (manifest.find("#fancy_1x1_height") != std::string::npos) {
+        manifest = replace_all_str(manifest, "#fancy_1x1_height", "#view_height");
+        changed = true;
+    }
+    if (manifest.find("#fancy_4x1_height") != std::string::npos) {
+        manifest = replace_all_str(manifest, "#fancy_4x1_height", "#view_height");
+        changed = true;
+    }
+    return changed;
+}
+
+// 顶层 <Layer> 是独立图层，不跟随父 Group 的 y 偏移；直接改它自己的 y。
+std::string shift_top_layer_y(const std::string& node, const std::string& height_var) {
+    if (node.compare(0, 6, "<Layer") != 0) return node;
+    size_t name_end = 6;
+    while (name_end < node.size() && !is_maml_tag_delim(node[name_end])) ++name_end;
+    const size_t gt = find_tag_end(node, name_end, node.size());
+    if (gt == std::string::npos) return node;
+    const std::string open = node.substr(0, gt + 1);
+    const std::string offset =
+        "((#fancy_orig_h - #" + height_var + ") / 2)";
+    const size_t p = open.find(" y=\"", name_end);
+    if (p != std::string::npos && p < gt) {
+        const size_t val_start = p + 4;
+        const size_t val_end = open.find('"', val_start);
+        if (val_end != std::string::npos) {
+            const std::string val = open.substr(val_start, val_end - val_start);
+            const std::string new_open = open.substr(0, p) + " y=\"((" + val + ") + " +
+                                         offset + ")\"" + open.substr(val_end + 1);
+            return new_open + node.substr(gt + 1);
+        }
+    }
+    const std::string new_open =
+        open.substr(0, name_end) + " y=\"" + offset + "\"" + open.substr(name_end);
+    return new_open + node.substr(gt + 1);
+}
+
+std::string get_tag_attr(const std::string& tag, const char* attr) {
+    const std::string needle = std::string(" ") + attr + "=\"";
+    const size_t p = tag.find(needle);
+    if (p == std::string::npos) return "";
+    const size_t vs = p + needle.size();
+    const size_t ve = tag.find('"', vs);
+    if (ve == std::string::npos) return "";
+    return tag.substr(vs, ve - vs);
+}
+
+// 修改 tag 里已有属性或插入新属性；返回是否改动。
+bool set_tag_attr(std::string& manifest, size_t tag_start, size_t gt, const char* attr,
+                  const std::string& value) {
+    const std::string tag = manifest.substr(tag_start, gt - tag_start + 1);
+    const std::string needle = std::string(" ") + attr + "=\"";
+    const size_t p = tag.find(needle);
+    if (p != std::string::npos) {
+        const size_t vs = p + needle.size();
+        const size_t ve = tag.find('"', vs);
+        if (ve != std::string::npos) {
+            const std::string old_val = tag.substr(vs, ve - vs);
+            if (old_val == value) return false;
+            manifest.replace(tag_start + vs, ve - vs, value);
+            return true;
+        }
+    }
+    size_t ins = gt;
+    if (gt > 0 && manifest[gt - 1] == '/') ins = gt - 1;
+    manifest.insert(ins, std::string(" ") + attr + "=\"" + value + "\"");
+    return true;
+}
+
+void collect_var_aliases(const std::string& manifest, const std::string& expr,
+                         std::vector<std::string>* out) {
+    size_t pos = 0;
+    while ((pos = manifest.find("<Var", pos)) != std::string::npos) {
+        if (pos + 4 < manifest.size() && !is_maml_tag_delim(manifest[pos + 4])) {
+            pos += 4;
+            continue;
+        }
+        const size_t gt = find_tag_end(manifest, pos + 4, manifest.size());
+        if (gt == std::string::npos) break;
+        const std::string tag = manifest.substr(pos, gt - pos + 1);
+        const std::string name = get_tag_attr(tag, "name");
+        if (!name.empty() && get_tag_attr(tag, "expression") == expr) {
+            out->push_back("#" + name);
+        }
+        pos = gt + 1;
+    }
+}
+
+// 手机版小部件缩到平板格后使用与系统小部件一致的圆角矩形半径。
+bool apply_capsule_shape(std::string& manifest, const std::string& height_var) {
+    (void)height_var;
+    bool changed = false;
+    const std::string radius_expr =
+        "ifelse(#widget_radius,(#widget_radius / #__scale_factor),#view_width * 0.16)";
+    std::vector<std::string> width_vals = {"#view_width"};
+    collect_var_aliases(manifest, "#view_width", &width_vals);
+    std::vector<std::string> height_vals = {"#" + height_var};
+    collect_var_aliases(manifest, "#" + height_var, &height_vals);
+
+    std::vector<std::pair<size_t, size_t>> vops;
+    size_t pos = 0;
+    while ((pos = manifest.find("<ViewOutlineProvider", pos)) != std::string::npos) {
+        const size_t gt = find_tag_end(manifest, pos + 20, manifest.size());
+        if (gt == std::string::npos) break;
+        vops.push_back({pos, gt});
+        pos = gt + 1;
+    }
+    for (auto it = vops.rbegin(); it != vops.rend(); ++it) {
+        if (set_tag_attr(manifest, it->first, it->second, "radius", radius_expr)) changed = true;
+    }
+
+    std::vector<std::pair<size_t, size_t>> rects;
+    pos = 0;
+    while ((pos = manifest.find("<Rectangle", pos)) != std::string::npos) {
+        const size_t gt = find_tag_end(manifest, pos + 10, manifest.size());
+        if (gt == std::string::npos) break;
+        const std::string tag = manifest.substr(pos, gt - pos + 1);
+        const std::string w = get_tag_attr(tag, "w");
+        const std::string h = get_tag_attr(tag, "h");
+        bool match_w = false;
+        bool match_h = false;
+        for (const auto& v : width_vals) if (w == v) match_w = true;
+        for (const auto& v : height_vals) if (h == v) match_h = true;
+        if (match_w && match_h) rects.push_back({pos, gt});
+        pos = gt + 1;
+    }
+    for (auto it = rects.rbegin(); it != rects.rend(); ++it) {
+        if (set_tag_attr(manifest, it->first, it->second, "cornerRadiusExp", radius_expr)) {
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+// divisor: 2 = 手机版 2x1 缩进 1x1 格，4 = 手机版 4x1 缩进 2x1 格。
+bool apply_letterbox_v4(std::string& manifest, int divisor) {
+    const std::string height_var = divisor == 4 ? "fancy_4x1_height" : "fancy_1x1_height";
+    const std::string marker = divisor == 4 ? "fancy_layout_v9_4" : "fancy_layout_v9_2";
+    const std::string height_expr = divisor == 4 ? "#view_width * 0.23" : "#view_width * 0.46";
+    size_t cs = 0;
+    size_t ce = 0;
+    if (!find_root_content(manifest, &cs, &ce)) return false;
+    std::vector<RootChild> children;
+    if (!parse_root_children(manifest, cs, ce, &children) || children.empty()) return false;
+    std::vector<RootChild> group_visuals;
+    size_t first_group_visual = std::string::npos;
+    bool has_layer = false;
+    for (size_t i = 0; i < children.size(); ++i) {
+        if (is_maml_metadata_tag(children[i].name)) continue;
+        if (children[i].name == "Layer") {
+            has_layer = true;
+        } else {
+            if (first_group_visual == std::string::npos) first_group_visual = i;
+            group_visuals.push_back(children[i]);
+        }
+    }
+    if (group_visuals.empty() && !has_layer) return false;
+
+    const std::string repl = "#" + height_var;
+    std::string out;
+    out.reserve(manifest.size() + 700);
+    out.append(manifest, 0, cs);
+    out += "\n    <Var name=\"fancy_orig_h\" expression=\"#view_height\" type=\"number\"/>";
+    out += "\n    <Var name=\"" + height_var + "\" expression=\"" + height_expr + "\" type=\"number\"/>";
+    out += "\n    <Var name=\"" + marker + "\" expression=\"1\" type=\"number\" const=\"true\"/>\n";
+    size_t last = cs;
+    for (size_t i = 0; i < children.size(); ++i) {
+        const RootChild& ch = children[i];
+        out += replace_all_str(manifest.substr(last, ch.start - last), "#view_height", repl);
+        if (is_maml_metadata_tag(ch.name)) {
+            out += replace_all_str(manifest.substr(ch.start, ch.end - ch.start),
+                                   "#view_height", repl);
+        } else if (ch.name == "Layer") {
+            std::string layer = manifest.substr(ch.start, ch.end - ch.start);
+            layer = replace_all_str(layer, "#view_height", repl);
+            out += shift_top_layer_y(layer, height_var);
+        } else if (i == first_group_visual) {
+            out += "\n    <Group y=\"((#fancy_orig_h - #" + height_var + ") / 2)\" "
+                   "w=\"#view_width\" h=\"#" + height_var + "\">\n";
+            for (const auto& v : group_visuals) {
+                out += replace_all_str(manifest.substr(v.start, v.end - v.start),
+                                       "#view_height", repl);
+                out += "\n";
+            }
+            out += "    </Group>\n";
+        }
+        last = ch.end;
+    }
+    out += replace_all_str(manifest.substr(last, ce - last), "#view_height", repl);
+    out.append(manifest, ce, manifest.size() - ce);
+    manifest.swap(out);
+    return true;
+}
+
+bool patch_letterbox_manifest(std::string& manifest, int divisor) {
+    const std::string height_var = divisor == 4 ? "fancy_4x1_height" : "fancy_1x1_height";
+    const char* marker = divisor == 4 ? "fancy_layout_v9_4" : "fancy_layout_v9_2";
+    bool changed = false;
+    const bool has_any = manifest.find("fancy_1x1_height") != std::string::npos ||
+                         manifest.find("fancy_4x1_height") != std::string::npos;
+    const bool has_v4 = manifest.find(marker) != std::string::npos;
+    if (has_any && !has_v4) {
+        if (!undo_any_letterbox(manifest)) return false;
+        changed = true;
+    }
+    if (!has_v4) {
+        if (!apply_letterbox_v4(manifest, divisor)) return false;
+        changed = true;
+    }
+    if (apply_capsule_shape(manifest, height_var)) changed = true;
+    return changed;
+}
+
+void replace_manifest_icon_scale(std::string& manifest) {
+    const std::string old_attr =
+        "x=\"((#view_width - #view_height) / 2)\" y=\"0\" "
+        "w=\"#view_height\" h=\"#view_height\"";
+    const std::string new_attr =
+        "x=\"((#view_width - #view_height * 0.48) / 2)\" "
+        "y=\"((#view_height - #view_height * 0.48) / 2)\" "
+        "w=\"#view_height * 0.48\" h=\"#view_height * 0.48\"";
+    const size_t pos = manifest.find(old_attr);
+    if (pos != std::string::npos) {
+        manifest.replace(pos, old_attr.size(), new_attr);
+    }
+}
+
+// 给小部件内的图标 Image 加上与桌面应用图标一致的圆角。
+bool add_icon_corner_radius(std::string& manifest) {
+    size_t search = 0;
+    for (;;) {
+        const size_t tag_start = manifest.find("<Image", search);
+        if (tag_start == std::string::npos) return false;
+        const size_t tag_end = manifest.find('>', tag_start);
+        if (tag_end == std::string::npos) return false;
+        const std::string tag = manifest.substr(tag_start, tag_end - tag_start + 1);
+        const std::string marker = "h=\"#view_height * 0.48\"";
+        if (tag.find(marker) != std::string::npos) {
+            if (tag.find("cornerRadiusExp") != std::string::npos) return false;
+            const size_t h_pos = tag_start + tag.find(marker);
+            manifest.insert(h_pos + marker.size(),
+                            " cornerRadiusExp=\"#view_height * 0.114\"");
+            return true;
+        }
+        search = tag_end;
+    }
+}
+
+struct ZipEntry {
+    std::string name;
+    uint16_t flags = 0;
+    uint16_t method = 0;
+    uint16_t mod_time = 0;
+    uint16_t mod_date = 0;
+    uint32_t crc = 0;
+    uint32_t comp_size = 0;
+    uint32_t uncomp_size = 0;
+    uint32_t external_attr = 0;
+    uint16_t version_made = 20;
+    uint16_t version_needed = 20;
+    std::vector<uint8_t> data;
+};
+
+pthread_mutex_t g_maml_patch_mutex = PTHREAD_MUTEX_INITIALIZER;
+struct MamlPatchGuard {
+    MamlPatchGuard() { pthread_mutex_lock(&g_maml_patch_mutex); }
+    ~MamlPatchGuard() { pthread_mutex_unlock(&g_maml_patch_mutex); }
+};
+
+bool patch_maml_zip(const char* path, int mode) {
+    // mode: 0 = 2:1 letterbox, 1 = scale 1x1 icon
+    MamlPatchGuard guard;
+    FILE* fp = fopen(path, "rb");
+    if (fp == nullptr) return false;
+    fseek(fp, 0, SEEK_END);
+    const long len = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (len <= 0 || len > 4 * 1024 * 1024) {
+        fclose(fp);
+        return false;
+    }
+    std::vector<uint8_t> buf(static_cast<size_t>(len));
+    if (fread(buf.data(), 1, buf.size(), fp) != buf.size()) {
+        fclose(fp);
+        return false;
+    }
+    fclose(fp);
+
+    size_t eocd = std::string::npos;
+    const size_t min_eocd = buf.size() > 65557 ? buf.size() - 65557 : 0;
+    for (size_t i = buf.size() - 22 + 1; i-- > min_eocd;) {
+        if (read_u32(buf.data() + i) == 0x06054b50u) {
+            eocd = i;
+            break;
+        }
+    }
+    if (eocd == std::string::npos) return false;
+    const uint16_t entries = read_u16(buf.data() + eocd + 10);
+    const uint32_t cd_offset = read_u32(buf.data() + eocd + 16);
+    if (entries == 0 || entries == 0xffff || cd_offset >= buf.size()) return false;
+
+    std::vector<ZipEntry> items;
+    items.reserve(entries);
+    size_t p = cd_offset;
+    bool manifest_found = false;
+    bool changed = false;
+    for (uint16_t i = 0; i < entries; ++i) {
+        if (p + 46 > buf.size() || read_u32(buf.data() + p) != 0x02014b50u) return false;
+        ZipEntry e;
+        e.version_made = read_u16(buf.data() + p + 4);
+        e.version_needed = read_u16(buf.data() + p + 6);
+        e.flags = read_u16(buf.data() + p + 8);
+        e.method = read_u16(buf.data() + p + 10);
+        e.mod_time = read_u16(buf.data() + p + 12);
+        e.mod_date = read_u16(buf.data() + p + 14);
+        e.crc = read_u32(buf.data() + p + 16);
+        e.comp_size = read_u32(buf.data() + p + 20);
+        e.uncomp_size = read_u32(buf.data() + p + 24);
+        const uint16_t name_len = read_u16(buf.data() + p + 28);
+        const uint16_t extra_len = read_u16(buf.data() + p + 30);
+        const uint16_t comment_len = read_u16(buf.data() + p + 32);
+        e.external_attr = read_u32(buf.data() + p + 38);
+        const uint32_t local_off = read_u32(buf.data() + p + 42);
+        if (p + 46 + name_len + extra_len + comment_len > buf.size()) return false;
+        e.name.assign(reinterpret_cast<const char*>(buf.data() + p + 46), name_len);
+        if (local_off + 30 > buf.size() || read_u32(buf.data() + local_off) != 0x04034b50u) {
+            return false;
+        }
+        const uint16_t l_name = read_u16(buf.data() + local_off + 26);
+        const uint16_t l_extra = read_u16(buf.data() + local_off + 28);
+        const size_t data_off = static_cast<size_t>(local_off) + 30 + l_name + l_extra;
+        if (data_off + e.comp_size > buf.size()) return false;
+        e.data.assign(buf.begin() + data_off, buf.begin() + data_off + e.comp_size);
+        if (e.name == "manifest.xml") {
+            manifest_found = true;
+            std::vector<uint8_t> inflated;
+            if (e.method == 0) {
+                inflated.assign(e.data.begin(), e.data.end());
+            } else if (e.method == 8) {
+                if (!inflate_raw(e.data.data(), e.data.size(), inflated, e.uncomp_size)) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+            std::string manifest(reinterpret_cast<const char*>(inflated.data()), inflated.size());
+            if (mode == 0) {
+                const std::string before = manifest;
+                patch_letterbox_manifest(manifest, 2);
+                changed = manifest != before;
+            } else if (mode == 2) {
+                const std::string before = manifest;
+                patch_letterbox_manifest(manifest, 4);
+                changed = manifest != before;
+            } else {
+                const std::string before = manifest;
+                if (manifest.find("#view_height * 0.48") == std::string::npos) {
+                    replace_manifest_icon_scale(manifest);
+                }
+                add_icon_corner_radius(manifest);
+                changed = manifest != before;
+            }
+            if (changed) {
+                e.method = 0;
+                e.flags &= static_cast<uint16_t>(~0x8u);
+                e.data.assign(manifest.begin(), manifest.end());
+                e.comp_size = static_cast<uint32_t>(e.data.size());
+                e.uncomp_size = static_cast<uint32_t>(e.data.size());
+                e.crc = static_cast<uint32_t>(
+                    crc32(0L, reinterpret_cast<const Bytef*>(e.data.data()),
+                          static_cast<uInt>(e.data.size())));
+            }
+        }
+        items.push_back(std::move(e));
+        p += 46 + name_len + extra_len + comment_len;
+    }
+    if (!manifest_found || !changed) return false;
+
+    std::vector<uint8_t> out;
+    struct Written {
+        uint32_t offset;
+        const ZipEntry* e;
+    };
+    std::vector<Written> written;
+    written.reserve(items.size());
+    for (const auto& e : items) {
+        Written w{static_cast<uint32_t>(out.size()), &e};
+        written.push_back(w);
+        append_u32(out, 0x04034b50u);
+        append_u16(out, e.version_needed);
+        append_u16(out, e.flags & static_cast<uint16_t>(~0x8u));
+        append_u16(out, e.method);
+        append_u16(out, e.mod_time);
+        append_u16(out, e.mod_date);
+        append_u32(out, e.crc);
+        append_u32(out, e.comp_size);
+        append_u32(out, e.uncomp_size);
+        append_u16(out, static_cast<uint16_t>(e.name.size()));
+        append_u16(out, 0);
+        out.insert(out.end(), e.name.begin(), e.name.end());
+        out.insert(out.end(), e.data.begin(), e.data.end());
+    }
+    const size_t cd_start = out.size();
+    for (const auto& w : written) {
+        const auto& e = *w.e;
+        append_u32(out, 0x02014b50u);
+        append_u16(out, e.version_made);
+        append_u16(out, e.version_needed);
+        append_u16(out, e.flags & static_cast<uint16_t>(~0x8u));
+        append_u16(out, e.method);
+        append_u16(out, e.mod_time);
+        append_u16(out, e.mod_date);
+        append_u32(out, e.crc);
+        append_u32(out, e.comp_size);
+        append_u32(out, e.uncomp_size);
+        append_u16(out, static_cast<uint16_t>(e.name.size()));
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u32(out, e.external_attr);
+        append_u32(out, w.offset);
+        out.insert(out.end(), e.name.begin(), e.name.end());
+    }
+    const size_t cd_size = out.size() - cd_start;
+    append_u32(out, 0x06054b50u);
+    append_u16(out, 0);
+    append_u16(out, 0);
+    append_u16(out, static_cast<uint16_t>(items.size()));
+    append_u16(out, static_cast<uint16_t>(items.size()));
+    append_u32(out, static_cast<uint32_t>(cd_size));
+    append_u32(out, static_cast<uint32_t>(cd_start));
+    append_u16(out, 0);
+
+    std::string tmp = std::string(path) + ".fancytmp";
+    FILE* wf = fopen(tmp.c_str(), "wb");
+    if (wf == nullptr) return false;
+    const bool ok = fwrite(out.data(), 1, out.size(), wf) == out.size();
+    fclose(wf);
+    if (!ok) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    chmod(tmp.c_str(), 0600);
+    if (rename(tmp.c_str(), path) != 0) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
+struct MamlPatchContext {
+    int patched = 0;
+};
+
+int maml_row_callback(void* data, int argc, char** argv, char** /*cols*/) {
+    if (argc < 7) return 0;
+    auto* ctx = static_cast<MamlPatchContext*>(data);
+    const int span_x = argv[2] ? atoi(argv[2]) : 0;
+    const int span_y = argv[3] ? atoi(argv[3]) : 0;
+    const int cfg_x = argv[4] ? atoi(argv[4]) : 0;
+    const int cfg_y = argv[5] ? atoi(argv[5]) : 0;
+    const char* uri = argv[6];
+    if (uri == nullptr || uri[0] == '\0') return 0;
+    const size_t uri_len = strlen(uri);
+    const auto ends_with = [uri, uri_len](const char* suffix) {
+        const size_t n = strlen(suffix);
+        return uri_len >= n && strcmp(uri + uri_len - n, suffix) == 0;
+    };
+    // 只处理手机版 2x1 设计被缩进 1x1 格的 MAML（如女性健康、手机管家）；
+    // 以及手机版 4x1 设计被缩进 2x1 格的 MAML（如世界时钟）。
+    // 这些都归「解锁手机版小部件」开关。
+    if (g_flags.phoneWidgets) {
+        if (span_x == 1 && span_y == 1 && cfg_x == 2 && cfg_y == 1 &&
+            ends_with("widget_2x1")) {
+            if (patch_maml_zip(uri, 0)) ctx->patched++;
+        } else if (span_x == 2 && span_y == 1 && cfg_x == 4 && cfg_y == 1 &&
+                   ends_with("widget_4x1")) {
+            if (patch_maml_zip(uri, 2)) ctx->patched++;
+        }
+    }
+    // 所有 1x1 的快捷功能卡片都按 manifest 里的整格图标特征处理；
+    // 归属「解锁快捷功能小组件」开关；不匹配的 1x1 小部件会直接跳过。
+    if (g_flags.shortcutWidgets && ends_with("widget_1x1")) {
+        if (patch_maml_zip(uri, 1)) ctx->patched++;
+    }
+    return 0;
+}
+
+bool patch_maml_widgets_in_db(const SqliteApi& api, const char* path) {
+    void* db = nullptr;
+    const int flags = kSqliteOpenReadWrite | kSqliteOpenFullMutex;
+    if (api.open_v2(path, &db, flags, nullptr) != 0 || db == nullptr) {
+        if (db != nullptr) api.close(db);
+        return false;
+    }
+    if (api.busy_timeout != nullptr) api.busy_timeout(db, 1500);
+    MamlPatchContext ctx;
+    const char* sql =
+        "SELECT title, label, spanX, spanY, widgetConfigSpanX, widgetConfigSpanY, uri "
+        "FROM favorites WHERE itemType = 19 AND uri IS NOT NULL;";
+    api.exec(db, sql, reinterpret_cast<void*>(maml_row_callback), &ctx, nullptr);
+    api.close(db);
+    if (ctx.patched > 0) {
+        char msg[128];
+        snprintf(msg, sizeof(msg), "maml_patched count=%d", ctx.patched);
+        widget_migrate_log(msg);
+    }
+    return true;
+}
+
+// ---------------- 新添加小部件的 MAML 资源监听 ----------------
+// 数据库迁移只在桌面进程启动时执行一次；用户在桌面运行时新加的小部件
+// 会由桌面进程自己下载/解压到 files/maml/res/<user>/<product>/<ver>/<product>/。
+// 这里用 inotify 监听该目录，新资源落盘后按同样规则打补丁（幂等）。
+
+struct MamlWatchNode {
+    int wd;
+    std::string path;
+    int depth;
+};
+
+std::vector<MamlWatchNode> g_maml_watches;
+int g_maml_inotify_fd = -1;
+
+void try_patch_watched_maml(const std::string& path, const char* name) {
+    if (name == nullptr) return;
+    if (strcmp(name, "widget_2x1") == 0) {
+        if (g_flags.phoneWidgets) patch_maml_zip(path.c_str(), 0);
+    } else if (strcmp(name, "widget_4x1") == 0) {
+        if (g_flags.phoneWidgets) patch_maml_zip(path.c_str(), 2);
+    } else if (strcmp(name, "widget_1x1") == 0) {
+        if (g_flags.shortcutWidgets) patch_maml_zip(path.c_str(), 1);
+    } else {
+        return;
+    }
+}
+
+void add_maml_watch_tree(const char* dir, int depth) {
+    if (g_maml_inotify_fd < 0) return;
+    const int wd = inotify_add_watch(
+        g_maml_inotify_fd, dir,
+        IN_CREATE | IN_MOVED_TO | IN_CLOSE_WRITE | IN_DELETE_SELF | IN_ONLYDIR);
+    if (wd < 0) return;
+    bool known = false;
+    for (const auto& node : g_maml_watches) {
+        if (node.wd == wd) {
+            known = true;
+            break;
+        }
+    }
+    if (!known) g_maml_watches.push_back(MamlWatchNode{wd, dir, depth});
+
+    DIR* d = opendir(dir);
+    if (d == nullptr) return;
+    struct dirent* ent = nullptr;
+    while ((ent = readdir(d)) != nullptr) {
+        const char* name = ent->d_name;
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+        const std::string child = std::string(dir) + "/" + name;
+        bool is_dir = ent->d_type == DT_DIR;
+        if (ent->d_type == DT_UNKNOWN) {
+            struct stat st{};
+            if (stat(child.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) is_dir = true;
+        }
+        if (is_dir) {
+            if (depth > 0) add_maml_watch_tree(child.c_str(), depth - 1);
+        } else {
+            // 补扫已经落盘的文件，避免监听刚加上时错过创建事件。
+            try_patch_watched_maml(child, name);
+        }
+    }
+    closedir(d);
+}
+
+void* maml_watch_thread_main(void*) {
+    const char* base = "/data/user_de/0/com.miui.home/files/maml/res/0";
+    bool ready = false;
+    for (int attempt = 0; attempt < 30; ++attempt) {
+        const int fd = inotify_init1(IN_CLOEXEC);
+        if (fd >= 0) {
+            g_maml_inotify_fd = fd;
+            g_maml_watches.clear();
+            add_maml_watch_tree(base, 3);
+            if (!g_maml_watches.empty()) {
+                ready = true;
+                break;
+            }
+            close(fd);
+            g_maml_inotify_fd = -1;
+        }
+        struct timespec ts = {2, 0};
+        nanosleep(&ts, nullptr);
+    }
+    if (!ready) return nullptr;
+
+    char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+    for (;;) {
+        const ssize_t len = read(g_maml_inotify_fd, buf, sizeof(buf));
+        if (len <= 0) {
+            if (len < 0 && errno == EINTR) continue;
+            break;
+        }
+        for (char* p = buf; p < buf + len;) {
+            const struct inotify_event* ev =
+                reinterpret_cast<const struct inotify_event*>(p);
+            p += sizeof(struct inotify_event) + ev->len;
+            int idx = -1;
+            for (size_t i = 0; i < g_maml_watches.size(); ++i) {
+                if (g_maml_watches[i].wd == ev->wd) {
+                    idx = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (idx < 0) continue;
+            if (ev->mask & IN_IGNORED) {
+                g_maml_watches.erase(g_maml_watches.begin() + idx);
+                continue;
+            }
+            if (ev->len == 0 || ev->name[0] == '\0') continue;
+            const int node_depth = g_maml_watches[idx].depth;
+            const std::string path = g_maml_watches[idx].path + "/" + ev->name;
+            if (ev->mask & IN_ISDIR) {
+                if ((ev->mask & (IN_CREATE | IN_MOVED_TO)) && node_depth > 0) {
+                    add_maml_watch_tree(path.c_str(), node_depth - 1);
+                }
+            } else if (ev->mask & (IN_CLOSE_WRITE | IN_MOVED_TO)) {
+                try_patch_watched_maml(path, ev->name);
+            }
+        }
+    }
+    close(g_maml_inotify_fd);
+    g_maml_inotify_fd = -1;
+    return nullptr;
+}
+
+void start_maml_watcher() {
+    static int started = 0;
+    if (__atomic_exchange_n(&started, 1, __ATOMIC_SEQ_CST)) return;
+    pthread_t tid;
+    if (pthread_create(&tid, nullptr, maml_watch_thread_main, nullptr) == 0) {
+        pthread_detach(tid);
+    } else {
+        __atomic_store_n(&started, 0, __ATOMIC_SEQ_CST);
+    }
+}
+
+bool load_sqlite_api(SqliteApi* api) {
+    void* lib = dlopen("libmisqlite3.so", RTLD_NOW);
+    if (lib == nullptr) lib = dlopen("/system_ext/lib64/libmisqlite3.so", RTLD_NOW);
+    if (lib == nullptr) lib = dlopen("libsqlite.so", RTLD_NOW);
+    if (lib == nullptr) {
+        LOGW("widget migrate: sqlite library unavailable (%s)", dlerror());
+        widget_migrate_log("sqlite_library_unavailable");
+        return false;
+    }
+    api->open_v2 = reinterpret_cast<int (*)(const char*, void**, int, const char*)>(
+        dlsym(lib, "sqlite3_open_v2"));
+    api->close = reinterpret_cast<int (*)(void*)>(dlsym(lib, "sqlite3_close"));
+    api->exec = reinterpret_cast<int (*)(void*, const char*, void*, void*, void**)>(
+        dlsym(lib, "sqlite3_exec"));
+    api->busy_timeout = reinterpret_cast<int (*)(void*, int)>(dlsym(lib, "sqlite3_busy_timeout"));
+    if (api->open_v2 == nullptr || api->close == nullptr || api->exec == nullptr) {
+        LOGW("widget migrate: sqlite symbols unavailable");
+        widget_migrate_log("sqlite_symbols_unavailable");
+        return false;
+    }
+    return true;
+}
+
+bool migrate_widgets_in_db(const SqliteApi& api, const char* path) {
+    void* db = nullptr;
+    const int flags = kSqliteOpenReadWrite | kSqliteOpenFullMutex;
+    if (api.open_v2(path, &db, flags, nullptr) != 0 || db == nullptr) {
+        widget_migrate_log("db_open_failed");
+        if (db != nullptr) api.close(db);
+        return false;
+    }
+    if (api.busy_timeout != nullptr) api.busy_timeout(db, 1500);
+    if (g_flags.phoneWidgets) {
+        const int rc = api.exec(db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr);
+        if (rc != 0) {
+            widget_migrate_log("db_begin_failed");
+            api.close(db);
+            return false;
+        }
+        const int rc1 = api.exec(db, kWidgetSpanSql, nullptr, nullptr, nullptr);
+        const int rc2 = api.exec(db, kWidgetConfigSql, nullptr, nullptr, nullptr);
+        if (rc1 == 0 && rc2 == 0) {
+            api.exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+            LOGI("widget migrate: db=%s ok", path);
+        } else {
+            api.exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+            widget_migrate_log("db_update_failed");
+            api.close(db);
+            return false;
+        }
+    }
+    api.close(db);
+    return patch_maml_widgets_in_db(api, path);
+}
+
+bool maybe_migrate_widgets() {
+    if (!g_flags.phoneWidgets && !g_flags.shortcutWidgets) return false;
+    start_maml_watcher();
+    if (__atomic_load_n(&g_widget_migration_done, __ATOMIC_ACQUIRE)) return true;
+    bool expected = false;
+    if (!__atomic_compare_exchange_n(&g_widget_migration_running, &expected, true,
+                                     false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return false;
+    }
+    bool any_done = false;
+    SqliteApi api{};
+    if (load_sqlite_api(&api)) {
+        const char* dirs[] = {
+            "/data/user_de/0/com.miui.home/databases",
+            "/data/user/0/com.miui.home/databases",
+            "/data/data/com.miui.home/databases",
+        };
+        for (const char* dir : dirs) {
+            DIR* d = opendir(dir);
+            if (d == nullptr) continue;
+            struct dirent* ent = nullptr;
+            while ((ent = readdir(d)) != nullptr) {
+                const char* name = ent->d_name;
+                const size_t len = strlen(name);
+                if (len < 3 || strcmp(name + len - 3, ".db") != 0) continue;
+                if (strncmp(name, "launcher", 8) != 0 && strncmp(name, "small_launcher", 14) != 0) {
+                    continue;
+                }
+                char path[512];
+                snprintf(path, sizeof(path), "%s/%s", dir, name);
+                if (migrate_widgets_in_db(api, path)) any_done = true;
+            }
+            closedir(d);
+        }
+    }
+    __atomic_store_n(&g_widget_migration_running, false, __ATOMIC_RELEASE);
+    if (any_done) {
+        __atomic_store_n(&g_widget_migration_done, true, __ATOMIC_RELEASE);
+        LOGI("widget migrate: done");
+    }
+    return any_done;
 }
 
 // ---------------- ELF 定位 ----------------
@@ -1043,7 +2205,7 @@ int ensure_flags_loaded() {
     int result = __atomic_load_n(&g_active, __ATOMIC_ACQUIRE) ? kFlagsActive
                                                              : kFlagsUnavailable;
     if (result != kFlagsActive) {
-        Flags flags = {false, false, 0};
+        Flags flags = {false, false, 0, false, false, false};
         const int found = read_flag_file(&flags);
         if (found && (flags.unlock || flags.optimize)) {
             g_flags = flags;
@@ -1108,8 +2270,12 @@ void* retry_thread_main(void*) {
         }
         if (st == kFlagsUnavailable) continue;
 
+        maybe_migrate_widgets();
         ensure_ready();
-        if (patch_ready()) {
+        const bool widget_features = g_flags.phoneWidgets || g_flags.shortcutWidgets;
+        if (patch_ready() &&
+            (!widget_features ||
+             __atomic_load_n(&g_widget_migration_done, __ATOMIC_ACQUIRE))) {
             LOGI("retry: ready (waits=%d)", waits);
             return nullptr;
         }
@@ -1151,10 +2317,14 @@ void start_once() {
         return;
     }
 
+    maybe_migrate_widgets();
     // 立即尝试一次：若此时引擎库 / libapp.so 已经映射，直接装 hook 并打补丁；
     // 否则交给后台重试线程等引擎/libapp 就绪。
     ensure_ready();
-    if (!patch_ready()) start_retry_thread();
+    const bool widget_done =
+        !(g_flags.phoneWidgets || g_flags.shortcutWidgets) ||
+        __atomic_load_n(&g_widget_migration_done, __ATOMIC_ACQUIRE);
+    if (!patch_ready() || !widget_done) start_retry_thread();
 }
 
 }  // namespace

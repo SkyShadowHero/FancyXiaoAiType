@@ -16,4 +16,4 @@ target_compile_options(fancypad_home_native PRIVATE
     -Wextra
 )
 
-target_link_libraries(fancypad_home_native PRIVATE log)
+target_link_libraries(fancypad_home_native PRIVATE log z)

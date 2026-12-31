@@ -164,6 +164,46 @@ internal object AppVaultLogic {
         }
 
     /**
+     * 桌面端最终占格与视觉尺寸。
+     *
+     * 宿主给平板桌面的 span 已把 2x2→1x1、4x2→2x1 等减半，但 4x1 / 2x1 两个
+     * 手机规格没有减半；这里补上，并让 configSpan 与最终 span 保持一致，避免
+     * 「占 1 格但卡片仍按 2x2 绘制」（快捷功能卡片就是这种错位）。
+     */
+    fun computeDesktopSpan(
+        configSpanX: Int,
+        configSpanY: Int,
+        hostSpanX: Int,
+        hostSpanY: Int,
+    ): Pair<Int, Int>? {
+        val baseX = if (hostSpanX > 0) hostSpanX else configSpanX
+        val baseY = if (hostSpanY > 0) hostSpanY else configSpanY
+        if (baseX <= 0 || baseY <= 0) return null
+        return when {
+            configSpanX == 4 && configSpanY == 1 -> 2 to 1
+            configSpanX == 2 && configSpanY == 1 -> 1 to 1
+            else -> baseX to baseY
+        }
+    }
+
+    /**
+     * 桌面端只有宽高比不变的规格才允许同步 configSpan（例如快捷功能 2x2→1x1、
+     * 手机 2x2→桌面 1x1）。4x1→2x1、2x1→1x1 会改变比例，不能改 configSpan，
+     * 否则宿主会按新比例切换成另一种小部件布局。
+     */
+    fun shouldSyncDesktopConfigSpan(
+        configSpanX: Int,
+        configSpanY: Int,
+        desktopSpanX: Int,
+        desktopSpanY: Int,
+    ): Boolean {
+        if (configSpanX <= 0 || configSpanY <= 0 || desktopSpanX <= 0 || desktopSpanY <= 0) {
+            return false
+        }
+        return configSpanX.toLong() * desktopSpanY == configSpanY.toLong() * desktopSpanX
+    }
+
+    /**
      * Classify a host context's owning Activity (if any) for BottomSheet fitting.
      *
      * A `null`/blank activity name maps to [SheetKind.OVERLAY_OR_UNKNOWN] because

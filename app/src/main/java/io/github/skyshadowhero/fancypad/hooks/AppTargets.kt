@@ -147,6 +147,33 @@ private fun hasClampShape(cl: ClassLoader, name: String): Boolean {
 object TargetCatalog {
 
     /**
+     * 0.2.1788 ~ 0.2.1789：R8 把混淆类搬到了默认包（类名不再带包前缀）。
+     * 1789 与 1788 的目标类/方法名相同，合并为一档，避免打分并列。
+     */
+    private val V1788_1789 = AppTargets(
+        label = "0.2.1788 ~ 0.2.1789",
+        padSplitDims = "i04",
+        prefFacade = "mf2",
+        clampUtil = "tm0",
+        mPrefBool = "a",
+        mSplitGetter = "",
+        mClampFloat = "f",
+        mClampInt = "g",
+    )
+
+    /** 0.2.1571：仍是带包名的混淆类，但相对 0.2.1448 再次重排。 */
+    private val V1571 = AppTargets(
+        label = "0.2.1571",
+        padSplitDims = "ra.n",
+        prefFacade = "l9.e",
+        clampUtil = "fi.b",
+        mPrefBool = "a",
+        mSplitGetter = "",
+        mClampFloat = "r",
+        mClampInt = "s",
+    )
+
+    /**
      * 0.2.1448：夹取工具与分离键盘数据类再次改名；prefs 门面仍为 `j9.e`。
      * `j9.e` 已不再提供单独的 split getter，但该字段没有参与当前 Hook。
      */
@@ -225,7 +252,15 @@ object TargetCatalog {
         mClampInt = "o",
     )
 
-    val known: List<AppTargets> = listOf(V1448, V1363, V1246, V1053, V910_974)
+    val known: List<AppTargets> = listOf(
+        V1788_1789,
+        V1571,
+        V1448,
+        V1363,
+        V1246,
+        V1053,
+        V910_974,
+    )
 
     /** 满分 = [AppTargets.score] 里实际校验的项数。 */
     private const val MAX_SCORE = 3
@@ -383,8 +418,11 @@ object TargetCatalog {
         }
     }
 
-    /** R8 的短类名过滤；避免未知版本时反射加载整个输入法及第三方 SDK。 */
-    private val shortObfuscatedName = Regex("^[a-z][a-z0-9]{0,5}\\.[a-z][a-z0-9]{0,5}$")
+    /**
+     * R8 的短类名过滤；避免未知版本时反射加载整个输入法及第三方 SDK。
+     * 0.2.1788 起混淆类可能直接位于默认包（如 `tm0`），所以包前缀可省略。
+     */
+    private val shortObfuscatedName = Regex("^(?:[a-z][a-z0-9]{0,5}\\.)?[a-z][a-z0-9]{0,5}$")
 
     private fun discoverClampTargets(cl: ClassLoader, paths: List<String>): List<ClampTarget> {
         val classNames = linkedSetOf<String>()

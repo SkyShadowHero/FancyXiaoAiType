@@ -41,14 +41,18 @@ import kotlin.math.roundToInt
  * 看起来就是手机上的 1 格。这里在宿主算完之后按「平板端负一屏优化」开关重算：
  *
  * - 按桌面的「小部件缩放」设置（默认 100%，可调小或放大）重算网格宽度与格子尺寸；
- * - 把平板被减半的卡片 span 恢复成原始规格（2x2 保持 2x2）。
+ * - 负一屏内把平板被减半的卡片 span 恢复成原始规格（2x2 保持 2x2）；
+ * - 添加到桌面时按桌面格子归一化：4x1→2x1、2x1→1x1，其余沿用宿主减半后的
+ *   span；只有宽高比不变时才同步 configSpan（快捷功能 2x2→1x1），
+ *   4x1→2x1、2x1→1x1 保留原 configSpan，避免宿主切成另一种小部件。
  *
  * 所有值都必须重启智能助理进程后才会完全生效（布局/卡片只在创建时读这些值）。
  *
  * ## 版本容错
  *
- * `CellConfig` 被 R8 混淆成 `i6.a`，字段名也可能随版本变化；这里通过反射找静态字段，
- * 找不到就放弃本次 Hook，不向宿主抛异常。当前适配版本 25.41.91.00。
+ * `CellConfig` 等混淆类在不同版本会改名/改包（89/91 与 95/97 为两套映射，
+ * 输入法侧还会变成默认包类）；这里按方法签名、实体类型与候选类多重匹配，
+ * 找不到就放弃本次 Hook，不向宿主抛异常。已适配 25.41.89.00 ~ 25.41.97.00。
  */
 class AppVaultHooks(private val module: XposedInterface) {
 
@@ -57,7 +61,7 @@ class AppVaultHooks(private val module: XposedInterface) {
         const val ASSISTANT_PACKAGE = "com.miui.personalassistant"
         /** 100% 缩放对应的屏幕短边占比（内部基准，不在界面展示）。 */
         const val BASE_GRID_WIDTH_RATIO = 0.45f
-        const val CARD_SPAN_CLASS = "com.miui.personalassistant.picker.util.f"
+        const val PICKER_UTIL_PKG = "com.miui.personalassistant.picker.util."
         const val ITEM_INFO_CLASS = "com.miui.personalassistant.widget.entity.ItemInfo"
         const val SERVICE_WIDGET_FACTORY_CLASS =
             "com.miui.personalassistant.service.servicedelivery.a"
@@ -206,6 +210,9 @@ class AppVaultHooks(private val module: XposedInterface) {
     /** 记录 ItemInfo 被我们放大前的宿主原始 span，供「添加到桌面」时还原。 */
     private val hostSpans = Collections.synchronizedMap(WeakHashMap<Any, Pair<Int, Int>>())
 
+    /** 记录 ItemInfo 的原始 configSpan，桌面归一化后仍可还原到负一屏规格。 */
+    private val originalConfigSpans = Collections.synchronizedMap(WeakHashMap<Any, Pair<Int, Int>>())
+
     private val padLastOrientation = WeakHashMap<Any, Int>()
     private val padLastScreenSize = WeakHashMap<Any, Int>()
 
@@ -293,11 +300,13 @@ class AppVaultHooks(private val module: XposedInterface) {
                     val result = chain.proceed()
                     runCatching {
                         HookPrefs.refreshAppVault(module)
-                        if (HookPrefs.homeOptimizeEnabled()) {
+                        val optimize = HookPrefs.homeOptimizeEnabled()
+                        val phoneWidgets = HookPrefs.homePhoneWidgetsEnabled()
+                        if (optimize || phoneWidgets) {
                             val info = chain.getArg(0)
                             if (info != null) {
                                 recordHostSpan(info, fields)
-                                if (AppVaultLogic.shouldInflateSpanOnBind(
+                                if (optimize && AppVaultLogic.shouldInflateSpanOnBind(
                                         isPickerActive(),
                                         pickerOpenSource,
                                     )
@@ -331,16 +340,17 @@ class AppVaultHooks(private val module: XposedInterface) {
                     val result = chain.proceed()
                     runCatching {
                         HookPrefs.refreshAppVault(module)
-                        if (HookPrefs.homeOptimizeEnabled() &&
-                            isNegativeScreenContext() &&
-                            result != null
-                        ) {
+                        val optimize = HookPrefs.homeOptimizeEnabled()
+                        val phoneWidgets = HookPrefs.homePhoneWidgetsEnabled()
+                        if ((optimize || phoneWidgets) && result != null) {
                             val view = result as? View
                             if (view == null || !isPickerContext(view.context)) {
                                 val tag = result.javaClass.getMethod("getTag").invoke(result)
                                 if (tag != null) {
                                     recordHostSpan(tag, fields)
-                                    restoreSpans(tag, fields)
+                                    if (optimize && isNegativeScreenContext()) {
+                                        restoreSpans(tag, fields)
+                                    }
                                 }
                             }
                         }
@@ -398,7 +408,7 @@ class AppVaultHooks(private val module: XposedInterface) {
         val appWidgetPreviewOk = hookPreviewResize(
             cl,
             EDIT_APPWIDGET_FRAGMENT_CLASS,
-            findMethod(cl, EDIT_APPWIDGET_FRAGMENT_CLASS, "w", Int::class.javaPrimitiveType!!),
+            resolveEditAppWidgetPreviewMethod(cl),
             "appvault_preview_appwidget",
         )
         if (appWidgetPreviewOk) markInstalled("EditAppWidgetPreview") else markFailed("EditAppWidgetPreview")
@@ -495,25 +505,72 @@ class AppVaultHooks(private val module: XposedInterface) {
         if (!hostSpans.containsKey(info)) {
             hostSpans[info] = fields.spanX.getInt(info) to fields.spanY.getInt(info)
         }
+        if (!originalConfigSpans.containsKey(info)) {
+            originalConfigSpans[info] =
+                fields.configSpanX.getInt(info) to fields.configSpanY.getInt(info)
+        }
     }
 
     /** 平板把 span 减半；把 configSpan（原声明规格）恢复回 span。 */
     private fun restoreSpans(info: Any, fields: SpanFields) {
-        val restored = AppVaultLogic.computeRestoredSpan(
-            fields.configSpanX.getInt(info),
-            fields.configSpanY.getInt(info),
-        ) ?: return
         recordHostSpan(info, fields)
+        val config = originalConfigSpans[info]
+            ?: (fields.configSpanX.getInt(info) to fields.configSpanY.getInt(info))
+        val restored = AppVaultLogic.computeRestoredSpan(
+            config.first,
+            config.second,
+        ) ?: return
         fields.spanX.setInt(info, restored.first)
         fields.spanY.setInt(info, restored.second)
+        fields.configSpanX.setInt(info, restored.first)
+        fields.configSpanY.setInt(info, restored.second)
     }
 
-    /** 桌面添加：把之前被负一屏优化改大的 span 还原成宿主原始值。 */
+    /**
+     * 桌面添加：按桌面格子归一化 span 与 configSpan。
+     *
+     * 除 4x1→2x1、2x1→1x1 外，其余沿用宿主已经减半的 span；只有宽高比不变时
+     * 才把 configSpan 同步成最终桌面 span（如 2x2→1x1 的快捷功能卡片），
+     * 4x1→2x1、2x1→1x1 保持原 configSpan 以维持小部件比例/样式。
+     */
     private fun restoreHostSpans(info: Any, fields: SpanFields) {
-        val original = hostSpans[info] ?: return
-        fields.spanX.setInt(info, original.first)
-        fields.spanY.setInt(info, original.second)
+        recordHostSpan(info, fields)
+        val host = hostSpans[info] ?: return
+        val config = originalConfigSpans[info]
+            ?: (fields.configSpanX.getInt(info) to fields.configSpanY.getInt(info))
+        val desktop = AppVaultLogic.computeDesktopSpan(
+            configSpanX = config.first,
+            configSpanY = config.second,
+            hostSpanX = host.first,
+            hostSpanY = host.second,
+        ) ?: return
+        L.i(
+            "event=appvault_desktop_span config=${config.first}x${config.second} " +
+                "host=${host.first}x${host.second} target=${desktop.first}x${desktop.second} " +
+                "type=${info.javaClass.simpleName} syncConfig=${shouldSyncDesktopConfigSpan(
+                    info, config, desktop,
+                )}",
+        )
+        fields.spanX.setInt(info, desktop.first)
+        fields.spanY.setInt(info, desktop.second)
+        if (shouldSyncDesktopConfigSpan(info, config, desktop)) {
+            fields.configSpanX.setInt(info, desktop.first)
+            fields.configSpanY.setInt(info, desktop.second)
+        }
     }
+
+    /**
+     * 只有 AppWidgetItemInfo（快捷功能服务卡片等）才允许把 2x2 的 configSpan
+     * 同步成 1x1。普通 MAML 小部件不改 configSpan：它的 intent 里还带着原始
+     * mamlConfigSpan，强行同步会让宿主切到另一种样式/布局。
+     */
+    private fun shouldSyncDesktopConfigSpan(
+        info: Any,
+        config: Pair<Int, Int>,
+        desktop: Pair<Int, Int>,
+    ): Boolean = info.javaClass.name.endsWith("AppWidgetItemInfo") &&
+        config.first == 2 && config.second == 2 &&
+        desktop.first == 1 && desktop.second == 1
 
     private fun isPickerActive(): Boolean =
         synchronized(activePickers) { activePickers.isNotEmpty() }
@@ -1142,6 +1199,78 @@ class AppVaultHooks(private val module: XposedInterface) {
         return null
     }
 
+    /**
+     * 某些卡片类在不同智能助理版本里换了短混淆名（例如 DoubleColumnCard:
+     * 89/91=r8.r，95/97=r8.s）。按字段/方法参数/泛型父类里的实体类型名定位，
+     * 不依赖单版本的类名。
+     */
+    private fun resolveEntityClass(
+        cl: ClassLoader,
+        candidates: List<String>,
+        entityMarker: String,
+        require: (Class<*>) -> Boolean = { true },
+    ): Class<*>? {
+        for (name in candidates) {
+            val cls = runCatching { cl.loadClass(name) }.getOrNull() ?: continue
+            val hasMarker = runCatching {
+                cls.declaredFields.any { it.type.name.endsWith(entityMarker) } ||
+                    cls.declaredMethods.any { m ->
+                        m.parameterTypes.any { it.name.endsWith(entityMarker) } ||
+                            m.returnType.name.endsWith(entityMarker)
+                    } ||
+                    cls.genericSuperclass?.typeName?.contains(entityMarker) == true
+            }.getOrDefault(false)
+            if (hasMarker && runCatching { require(cls) }.getOrDefault(false)) return cls
+        }
+        return null
+    }
+
+    /** 先按「有 onViewHolderCreated(View) + 指定方法」在候选类里挑委托类。 */
+    private fun resolveDelegateClass(
+        cl: ClassLoader,
+        candidates: List<String>,
+        methodName: String,
+        methodParamCount: Int,
+    ): Class<*>? {
+        for (name in candidates) {
+            val cls = runCatching { cl.loadClass(name) }.getOrNull() ?: continue
+            val ok = runCatching {
+                cls.declaredMethods.any {
+                    it.name == "onViewHolderCreated" && it.parameterCount == 1 &&
+                        it.parameterTypes[0] == View::class.java
+                } && cls.declaredMethods.any {
+                    it.name == methodName && it.parameterCount == methodParamCount
+                }
+            }.getOrDefault(false)
+            if (ok) return cls
+        }
+        return null
+    }
+
+    /**
+     * CardSizeProvider.a(Context,int,boolean,boolean,int) -> kotlin.Pair。
+     *
+     * 类名随版本变化：89/91 在 picker.util.e，95/97 在 picker.util.f，因此按方法签名扫描。
+     */
+    private fun resolveCardSizeProviderMethod(cl: ClassLoader): Method? {
+        val candidates = (listOf("e", "f") + ('a'..'z').map { it.toString() }).distinct()
+        for (suffix in candidates) {
+            val cls = runCatching { cl.loadClass("$PICKER_UTIL_PKG$suffix") }.getOrNull() ?: continue
+            val m = cls.declaredMethods.firstOrNull {
+                Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 5 &&
+                    it.parameterTypes[0] == Context::class.java &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                    it.parameterTypes[2] == Boolean::class.javaPrimitiveType &&
+                    it.parameterTypes[3] == Boolean::class.javaPrimitiveType &&
+                    it.parameterTypes[4] == Int::class.javaPrimitiveType &&
+                    it.returnType.name == "kotlin.Pair"
+            } ?: continue
+            return m
+        }
+        return null
+    }
+
     private fun resolveDragStackClass(cl: ClassLoader): Class<*>? {
         val pkg = "com.miui.personalassistant.homepage.cell.drag."
         val candidates = (listOf("x", "v") + ('a'..'z').map { it.toString() }).distinct()
@@ -1175,6 +1304,27 @@ class AppVaultHooks(private val module: XposedInterface) {
             !Modifier.isStatic(it.modifiers) &&
                 it.parameterCount == 1 &&
                 it.parameterTypes[0] == String::class.java &&
+                it.returnType == Void.TYPE
+        }
+    }
+
+    /**
+     * EditAppWidgetFragment 的预览刷新方法：91+ 是 w(int)，89 是 v(int)；
+     * 按「实例方法 + 单个 int 参数 + void 返回 + 非 onScreenOrientationChange」定位。
+     */
+    private fun resolveEditAppWidgetPreviewMethod(cl: ClassLoader): Method? {
+        val cls = runCatching { cl.loadClass(EDIT_APPWIDGET_FRAGMENT_CLASS) }.getOrNull()
+            ?: return null
+        return cls.declaredMethods.firstOrNull {
+            it.name == "w" && !Modifier.isStatic(it.modifiers) &&
+                it.parameterCount == 1 &&
+                it.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                it.returnType == Void.TYPE
+        } ?: cls.declaredMethods.firstOrNull {
+            !Modifier.isStatic(it.modifiers) &&
+                !it.name.startsWith("onScreenOrientation") &&
+                it.parameterCount == 1 &&
+                it.parameterTypes[0] == Int::class.javaPrimitiveType &&
                 it.returnType == Void.TYPE
         }
     }
@@ -1353,19 +1503,12 @@ class AppVaultHooks(private val module: XposedInterface) {
      */
     private fun hookEditPreviewCardSize(cl: ClassLoader): Boolean {
         return runCatching {
-            val cls = cl.loadClass(CARD_SPAN_CLASS)
             // 注意：宿主的 kotlin.Pair 与模块自带 kotlin stdlib 的 Pair 不是同一个
             // Class 对象，必须按类名比较返回类型，并用反射构造/读取 Pair。
-            val method = cls.declaredMethods.firstOrNull {
-                Modifier.isStatic(it.modifiers) &&
-                    it.parameterTypes.size == 5 &&
-                    it.parameterTypes[0] == Context::class.java &&
-                    it.parameterTypes[1] == Int::class.javaPrimitiveType &&
-                    it.parameterTypes[2] == Boolean::class.javaPrimitiveType &&
-                    it.parameterTypes[3] == Boolean::class.javaPrimitiveType &&
-                    it.parameterTypes[4] == Int::class.javaPrimitiveType &&
-                    it.returnType.name == "kotlin.Pair"
-            } ?: error("CardSizeProvider.a(Context,int,boolean,boolean,int) not found")
+            // CardSizeProvider 的混淆类名会随版本变化（89/91=util.e，95/97=util.f），
+            // 按方法签名在 picker.util 里找，不绑定某个版本名。
+            val method = resolveCardSizeProviderMethod(cl)
+                ?: error("CardSizeProvider.a(Context,int,boolean,boolean,int) not found")
             val pairCtor = method.returnType.constructors.firstOrNull {
                 it.parameterCount == 2
             } ?: error("kotlin.Pair 2-arg constructor not found")
@@ -1867,12 +2010,14 @@ class AppVaultHooks(private val module: XposedInterface) {
                         val source = findFieldInHierarchy(cls, "mOpenSource")
                             ?.getInt(chain.thisObject) ?: -1
                         val info = chain.getArg(0)
-                        if (HookPrefs.homeOptimizeEnabled() && info != null) {
+                        val optimize = HookPrefs.homeOptimizeEnabled()
+                        val phoneWidgets = HookPrefs.homePhoneWidgetsEnabled()
+                        if ((optimize || phoneWidgets) && info != null) {
                             when (AppVaultLogic.resolveReplaceSpanAction(source)) {
                                 AppVaultLogic.SpanCommitAction.RESTORE_CONFIG_SPAN ->
-                                    restoreSpans(info, fields)
+                                    if (optimize) restoreSpans(info, fields)
                                 AppVaultLogic.SpanCommitAction.RESTORE_HOST_SPAN ->
-                                    restoreHostSpans(info, fields)
+                                    if (phoneWidgets) restoreHostSpans(info, fields)
                                 AppVaultLogic.SpanCommitAction.NONE -> Unit
                             }
                         }
@@ -1898,12 +2043,14 @@ class AppVaultHooks(private val module: XposedInterface) {
                         HookPrefs.refreshAppVault(module)
                         val dest = chain.getArg(1) as? Int ?: -1
                         val info = chain.getArg(2)
-                        if (HookPrefs.homeOptimizeEnabled() && info != null) {
+                        val optimize = HookPrefs.homeOptimizeEnabled()
+                        val phoneWidgets = HookPrefs.homePhoneWidgetsEnabled()
+                        if ((optimize || phoneWidgets) && info != null) {
                             when (AppVaultLogic.resolveCommitSpanAction(dest)) {
                                 AppVaultLogic.SpanCommitAction.RESTORE_CONFIG_SPAN ->
-                                    restoreSpans(info, fields)
+                                    if (optimize) restoreSpans(info, fields)
                                 AppVaultLogic.SpanCommitAction.RESTORE_HOST_SPAN ->
-                                    restoreHostSpans(info, fields)
+                                    if (phoneWidgets) restoreHostSpans(info, fields)
                                 AppVaultLogic.SpanCommitAction.NONE -> Unit
                             }
                         }
@@ -1926,12 +2073,14 @@ class AppVaultHooks(private val module: XposedInterface) {
                         HookPrefs.refreshAppVault(module)
                         val dest = chain.getArg(4) as? Int ?: -1
                         val info = chain.getArg(3)
-                        if (HookPrefs.homeOptimizeEnabled() && info != null) {
+                        val optimize = HookPrefs.homeOptimizeEnabled()
+                        val phoneWidgets = HookPrefs.homePhoneWidgetsEnabled()
+                        if ((optimize || phoneWidgets) && info != null) {
                             when (AppVaultLogic.resolveCommitSpanAction(dest)) {
                                 AppVaultLogic.SpanCommitAction.RESTORE_CONFIG_SPAN ->
-                                    restoreSpans(info, fields)
+                                    if (optimize) restoreSpans(info, fields)
                                 AppVaultLogic.SpanCommitAction.RESTORE_HOST_SPAN ->
-                                    restoreHostSpans(info, fields)
+                                    if (phoneWidgets) restoreHostSpans(info, fields)
                                 AppVaultLogic.SpanCommitAction.NONE -> Unit
                             }
                         }
@@ -3106,13 +3255,15 @@ class AppVaultHooks(private val module: XposedInterface) {
 
         // 3a) Zero DoubleColumnCard (r8.s.o) horizontal margins on tablets (39dp inner margin crushes 664px child to 453px).
         runCatching {
-            val doubleCls = runCatching { cl.loadClass("r8.s") }.getOrNull() ?: ('a'..'z').firstNotNullOfOrNull { ch ->
-                val c = runCatching { cl.loadClass("r8.$ch") }.getOrNull() ?: return@firstNotNullOfOrNull null
-                val matches = c.declaredMethods.any {
+            val doubleCls = resolveEntityClass(
+                cl,
+                listOf("r8.s", "r8.r"),
+                "DoubleColumnEntity",
+            ) { c ->
+                c.declaredMethods.any {
                     it.name == "o" && it.parameterCount == 3 &&
                         it.returnType == Boolean::class.javaPrimitiveType
-                } && c.declaredFields.any { it.type.name.endsWith("DoubleColumnEntity") }
-                if (matches) c else null
+                }
             } ?: error("DoubleColumnCard class not found")
             val bindMethod = doubleCls.declaredMethods.firstOrNull {
                 it.name == "o" && !Modifier.isStatic(it.modifiers) &&
@@ -3172,16 +3323,8 @@ class AppVaultHooks(private val module: XposedInterface) {
         // 3c) Normalize stretched tablet preview sizes (CardSizeProvider, SuitCard, SmallBannerCard)
         //     for BOTH isGrid = true (BigWidgetDelegate / SmallWidgetDelegate) and isGrid = false (detail popup).
         runCatching {
-            val sizeCls = cl.loadClass("com.miui.personalassistant.picker.util.f")
-            val getSize = sizeCls.declaredMethods.firstOrNull {
-                it.name == "a" && Modifier.isStatic(it.modifiers) &&
-                    it.parameterCount == 5 &&
-                    it.parameterTypes[0] == Context::class.java &&
-                    it.parameterTypes[1] == Int::class.javaPrimitiveType &&
-                    it.parameterTypes[2] == Boolean::class.javaPrimitiveType &&
-                    it.parameterTypes[3] == Boolean::class.javaPrimitiveType &&
-                    it.parameterTypes[4] == Int::class.javaPrimitiveType
-            } ?: error("CardSizeProvider.a(5) not found")
+            val getSize = resolveCardSizeProviderMethod(cl)
+                ?: error("CardSizeProvider.a(5) not found")
             module.hook(getSize)
                 .setId("appvault_pad_card_size_ratio")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
@@ -3224,8 +3367,11 @@ class AppVaultHooks(private val module: XposedInterface) {
 
         // 3d) DiamondGridCard (r8.p): fit 2 buttons into 1 column so all 4 buttons sit in 1 single aligned row.
         runCatching {
-            val diamondCls = runCatching { cl.loadClass("r8.p") }.getOrNull()
-                ?: error("DiamondGridCard class not found")
+            val diamondCls = resolveEntityClass(
+                cl,
+                listOf("r8.p", "r8.o"),
+                "DiamondGridEntity",
+            ) ?: error("DiamondGridCard class not found")
             val onCreated = diamondCls.declaredMethods.firstOrNull {
                 it.name == "onViewHolderCreated" &&
                     it.parameterCount == 1 &&
@@ -3314,10 +3460,10 @@ class AppVaultHooks(private val module: XposedInterface) {
             val nestedSize = helperCls.declaredMethods.firstOrNull {
                 it.name == "a" && Modifier.isStatic(it.modifiers) &&
                     it.parameterCount == 2 &&
-                    it.parameterTypes[0].name == "s8.h" &&
+                    it.parameterTypes[0].name.startsWith("s8.") &&
                     it.parameterTypes[1] == Int::class.javaPrimitiveType &&
                     it.returnType.name == "kotlin.Pair"
-            } ?: error("mf.a.a(s8.h, int) not found")
+            } ?: error("mf.a.a(s8.*, int) not found")
             module.hook(nestedSize)
                 .setId("appvault_pad_nested_small_size")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
@@ -3434,18 +3580,34 @@ class AppVaultHooks(private val module: XposedInterface) {
 
         // 3g) NestedBigWidgetDelegate (s8.g): replace cached 42_nested_* fields with 42_* tablet sizes.
         runCatching {
-            val nestedBigCls = cl.loadClass("s8.g")
+            val nestedBigCls = resolveDelegateClass(
+                cl,
+                listOf("s8.g", "s8.h"),
+                "v",
+                0,
+            ) ?: error("NestedBigWidgetDelegate class not found")
             val onCreated = nestedBigCls.declaredMethods.firstOrNull {
                 it.name == "onViewHolderCreated" &&
                     it.parameterCount == 1 &&
                     it.parameterTypes[0] == View::class.java
             } ?: error("NestedBigWidgetDelegate.onViewHolderCreated(View) not found")
-            val fieldX = findFieldInHierarchy(nestedBigCls, "x")
+            // 97: (x=width, y=height)；89/91/95: (w=width, x=height)。
+            val xyFields = findFieldInHierarchy(nestedBigCls, "x")
                 ?.takeIf { it.type == Int::class.javaPrimitiveType }
-                ?: error("NestedBigWidgetDelegate.x (int) not found")
-            val fieldY = findFieldInHierarchy(nestedBigCls, "y")
+                ?.let { fw ->
+                    findFieldInHierarchy(nestedBigCls, "y")
+                        ?.takeIf { it.type == Int::class.javaPrimitiveType }
+                        ?.let { fh -> fw to fh }
+                }
+            val wxFields = findFieldInHierarchy(nestedBigCls, "w")
                 ?.takeIf { it.type == Int::class.javaPrimitiveType }
-                ?: error("NestedBigWidgetDelegate.y (int) not found")
+                ?.let { fw ->
+                    findFieldInHierarchy(nestedBigCls, "x")
+                        ?.takeIf { it.type == Int::class.javaPrimitiveType }
+                        ?.let { fh -> fw to fh }
+                }
+            val (fieldX, fieldY) = xyFields ?: wxFields
+                ?: error("NestedBigWidgetDelegate width/height fields not found")
             module.hook(onCreated)
                 .setId("appvault_pad_nested_big_size")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
@@ -3469,7 +3631,12 @@ class AppVaultHooks(private val module: XposedInterface) {
 
         // 3h) BigWidgetDelegate (s8.d): clamp title/subtitle maxWidth to pa_widget_size_type_42_width.
         runCatching {
-            val bigDelegateCls = cl.loadClass("s8.d")
+            val bigDelegateCls = resolveDelegateClass(
+                cl,
+                listOf("s8.d", "s8.e"),
+                "v",
+                0,
+            ) ?: error("BigWidgetDelegate class not found")
             val bind = bigDelegateCls.declaredMethods.firstOrNull {
                 it.name == "v" && !Modifier.isStatic(it.modifiers) && it.parameterCount == 0
             } ?: error("BigWidgetDelegate.v() not found")
@@ -3522,7 +3689,11 @@ class AppVaultHooks(private val module: XposedInterface) {
 
         // 3i) BannerGroupCard (r8.j): shrink banner_top and banner_bottom to ~42dp so they don't overlap.
         runCatching {
-            val bannerGroupCls = cl.loadClass("r8.j")
+            val bannerGroupCls = resolveEntityClass(
+                cl,
+                listOf("r8.j", "r8.i"),
+                "BannerGroupEntity",
+            ) ?: error("BannerGroupCard class not found")
             val onCreated = bannerGroupCls.declaredMethods.firstOrNull {
                 it.name == "onViewHolderCreated" &&
                     it.parameterCount == 1 &&
@@ -3561,7 +3732,11 @@ class AppVaultHooks(private val module: XposedInterface) {
 
         // 3j) BigBannerCard (r8.m): clamp oversized preview height to tablet inner banner height.
         runCatching {
-            val bigBannerCls = cl.loadClass("r8.m")
+            val bigBannerCls = resolveEntityClass(
+                cl,
+                listOf("r8.m", "r8.l"),
+                "BigBannerEntity",
+            ) ?: error("BigBannerCard class not found")
             val onCreated = bigBannerCls.declaredMethods.firstOrNull {
                 it.name == "onViewHolderCreated" &&
                     it.parameterCount == 1 &&
@@ -3949,7 +4124,14 @@ class AppVaultHooks(private val module: XposedInterface) {
 
         // D) LargeScreenAppOrSuitSearchDelegate (s8.f): shared by Apps (r8.g0) and Suits (r8.h0).
         runCatching {
-            val cls = cl.loadClass("s8.f")
+            val cls = listOf("s8.f", "s8.g")
+                .mapNotNull { runCatching { cl.loadClass(it) }.getOrNull() }
+                .firstOrNull { c ->
+                    c.declaredMethods.any {
+                        it.name == "c" && it.parameterCount == 1 &&
+                            it.parameterTypes[0] == View::class.java
+                    }
+                } ?: error("LargeScreenAppOrSuitSearchDelegate class not found")
             val methodC = cls.declaredMethods.firstOrNull {
                 it.name == "c" &&
                     it.parameterCount == 1 &&
@@ -4057,7 +4239,17 @@ class AppVaultHooks(private val module: XposedInterface) {
 
         // F) SearchDividerCard (r8.r): align divider inner container symmetrically.
         runCatching {
-            val cls = cl.loadClass("r8.r")
+            val cls = resolveEntityClass(
+                cl,
+                listOf("r8.r", "r8.q"),
+                "DividerEntity",
+            ) { c ->
+                c.declaredConstructors.any {
+                    it.parameterCount == 2 &&
+                        it.parameterTypes[0] == View::class.java &&
+                        it.parameterTypes[1] == Boolean::class.javaPrimitiveType
+                }
+            } ?: error("SearchDividerCard class not found")
             val ctor = cls.declaredConstructors.firstOrNull {
                 it.parameterCount == 2 &&
                     it.parameterTypes[0] == View::class.java &&

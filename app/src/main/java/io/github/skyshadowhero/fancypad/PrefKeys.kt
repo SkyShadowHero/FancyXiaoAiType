@@ -784,7 +784,7 @@ object PrefKeys {
     const val HOME_ENTRY_ENABLED = "home_entry_enabled"
     const val HOME_ENTRY_ENABLED_DEFAULT = false
 
-    /** 「平板端负一屏优化」总开关（默认关）：修复负一屏小部件网格。 */
+    /** 「平板端负一屏优化」总开关（默认关）：修复负一屏小部件网格并归一化桌面小部件占格。 */
     const val HOME_OPTIMIZE_ENABLED = "home_optimize_enabled"
     const val HOME_OPTIMIZE_ENABLED_DEFAULT = false
 

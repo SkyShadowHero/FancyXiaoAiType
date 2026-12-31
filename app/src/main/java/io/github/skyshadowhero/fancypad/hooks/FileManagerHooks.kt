@@ -153,6 +153,11 @@ class FileManagerHooks(private val module: XposedInterface) {
     @Volatile
     private var installed = false
 
+    /** 热重载时释放幂等守卫：旧 Hook 已被框架摘掉，必须允许重新 install。 */
+    fun resetInstalled() {
+        installed = false
+    }
+
     /** 每块列表里每一项的悬停进度与目标。 */
     private val hoverValues = WeakHashMap<ViewGroup, MutableMap<View, Float>>()
     private val hoverTargets = WeakHashMap<ViewGroup, MutableMap<View, Float>>()

@@ -40,9 +40,10 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 开关只写两处 —— RemotePreferences（模块自己的记忆）+ 桌面进程能读到的文件，
  * 真正的补丁由 native 库在现场进程启动时打上，**重启桌面后才生效**。
  *
- * 另有「平板端负一屏优化」：按平板格适配手机端小部件规格（2x1/2x2 占 1 格、
- * 4x2 占 2x1），负一屏缩放滑杆也放在本页。「小部件」分区的开关独立于
- * 「解锁平板负一屏」总开关。
+ * 另有「平板端负一屏优化」：按平板格适配负一屏手机端小部件规格（2x1/2x2 占 1 格、
+ * 4x2 占 2x1）并启用负一屏缩放；桌面手机版 4x1/2x1 小部件的占格、比例和
+ * 大圆角归「解锁手机版小部件」，1x1 快捷卡片的图标缩放与圆角归
+ * 「解锁快捷功能小组件」。「小部件」分区的开关独立于「解锁平板负一屏」总开关。
  */
 @Composable
 fun DesktopPage(
@@ -56,6 +57,17 @@ fun DesktopPage(
     // 「解锁手机版小部件」打开时的付费提示弹窗。
     var showPhoneWidgetsNotice by remember { mutableStateOf(false) }
 
+    fun syncHomeFlags() {
+        HomeUnlockConfig.write(
+            context,
+            uiState.homeUnlockEnabled,
+            uiState.homeUnlockEnabled && uiState.homeOptimizeEnabled,
+            uiState.homeUnlockEnabled && uiState.homeEntryEnabled,
+            uiState.homePhoneWidgetsEnabled,
+            uiState.homeShortcutEntryEnabled,
+        )
+    }
+
     // 进页面时按已保存的设置补写一次：文件可能因为清理/换版本丢了，
     // 只要开关还是「开」，桌面重启后就该继续生效。
     LaunchedEffect(
@@ -63,14 +75,11 @@ fun DesktopPage(
         uiState.homeUnlockEnabled,
         uiState.homeEntryEnabled,
         uiState.homeOptimizeEnabled,
+        uiState.homePhoneWidgetsEnabled,
+        uiState.homeShortcutEntryEnabled,
     ) {
         if (uiState.loaded) {
-            HomeUnlockConfig.write(
-                context,
-                uiState.homeUnlockEnabled,
-                uiState.homeUnlockEnabled && uiState.homeOptimizeEnabled,
-                uiState.homeUnlockEnabled && uiState.homeEntryEnabled,
-            )
+            syncHomeFlags()
         }
     }
 
@@ -94,12 +103,7 @@ fun DesktopPage(
                         uiState.save { editor ->
                             editor.putBoolean(PrefKeys.HOME_UNLOCK_ENABLED, checked)
                         }
-                        HomeUnlockConfig.write(
-                            context,
-                            checked,
-                            checked && uiState.homeOptimizeEnabled,
-                            checked && uiState.homeEntryEnabled,
-                        )
+                        syncHomeFlags()
                     },
                     title = "解锁平板负一屏",
                     summary = "允许桌面从左向右滑出智能助理（改动在桌面进程内存里）",
@@ -112,12 +116,7 @@ fun DesktopPage(
                         uiState.save { editor ->
                             editor.putBoolean(PrefKeys.HOME_ENTRY_ENABLED, checked)
                         }
-                        HomeUnlockConfig.write(
-                            context,
-                            uiState.homeUnlockEnabled,
-                            uiState.homeUnlockEnabled && uiState.homeOptimizeEnabled,
-                            uiState.homeUnlockEnabled && checked,
-                        )
+                        syncHomeFlags()
                     },
                     title = "解锁负一屏入口",
                     summary = "放开桌面设置里的「智能助理设置」入口，否则无法配置负一屏",
@@ -129,15 +128,10 @@ fun DesktopPage(
                         uiState.save { editor ->
                             editor.putBoolean(PrefKeys.HOME_OPTIMIZE_ENABLED, checked)
                         }
-                        HomeUnlockConfig.write(
-                            context,
-                            uiState.homeUnlockEnabled,
-                            uiState.homeUnlockEnabled && checked,
-                            uiState.homeUnlockEnabled && uiState.homeEntryEnabled,
-                        )
+                        syncHomeFlags()
                     },
                     title = "平板端负一屏优化",
-                    summary = "按平板格适配手机端小部件规格（2x1/2x2 占 1 格、4x2 占 2x1），并启用负一屏缩放",
+                    summary = "负一屏按平板格适配手机端小部件规格（2x1/2x2 占 1 格、4x2 占 2x1），并启用负一屏缩放",
                 )
                     VerticalReveal(visible = uiState.homeOptimizeEnabled) {
                         DpSlider(
@@ -206,9 +200,10 @@ fun DesktopPage(
                         uiState.save { editor ->
                             editor.putBoolean(PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED, checked)
                         }
+                        syncHomeFlags()
                     },
                     title = "解锁快捷功能小组件",
-                    summary = "在小部件选择器的「推荐」下面加回「快捷功能」入口（1x1 快捷卡片，重启智能助理后生效）",
+                    summary = "在小部件选择器的「推荐」下面加回「快捷功能」入口，并把桌面 1x1 快捷卡片图标缩到应用图标大小并加圆角（重启智能助理/桌面后生效）",
                 )
                 SwitchPreference(
                     checked = uiState.homePhoneWidgetsEnabled,
@@ -217,11 +212,12 @@ fun DesktopPage(
                         uiState.save { editor ->
                             editor.putBoolean(PrefKeys.HOME_PHONE_WIDGETS_ENABLED, checked)
                         }
+                        syncHomeFlags()
                         // 打开时提醒：平板没有主题商店，未购买的付费小组件点了会闪退。
                         if (checked) showPhoneWidgetsNotice = true
                     },
                     title = "解锁手机版小部件",
-                    summary = "推荐页与小部件列表改用手机端页面，并放开付费小部件（重启智能助理后生效）",
+                    summary = "推荐页与小部件列表改用手机端页面，并放开付费小部件；同时适配桌面手机版 4x1/2x1 小部件的占格、比例和胶囊大圆角（重启智能助理/桌面后生效）",
                 )
                 SwitchPreference(
                     checked = uiState.homeAssistantLayoutFit,

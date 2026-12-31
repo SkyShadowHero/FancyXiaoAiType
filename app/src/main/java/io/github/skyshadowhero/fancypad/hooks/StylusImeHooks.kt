@@ -33,6 +33,7 @@ import io.github.libxposed.api.XposedModule
 import io.github.skyshadowhero.fancypad.L
 import io.github.skyshadowhero.fancypad.hooks.StylusImeHooks.Companion.MIN_GESTURE_DP
 import io.github.skyshadowhero.fancypad.hooks.StylusImeHooks.Companion.PHYSICAL_KEYBOARD_TTL_MS
+import java.lang.reflect.Modifier
 
 /**
  * FancyPad · 随手写 —— **输入法进程侧**（作用域 `com.xiaomi.type`）。
@@ -589,45 +590,63 @@ class StylusImeHooks(private val module: XposedModule) {
      * 悬浮键盘右下角工具栏是独立的 Compose Popup（不属于 IME decorView）。
      * 登记它的宿主 View，随手写工具栏显示时才能同步隐藏，避免两套工具栏同时出现。
      *
-     * 这里按旧版混淆名 `w2.p` 挂钩；输入法升级后类名会变，所以另由
-     * [hookImeExtraWindows] 从 `WindowManager.addView` 兜底覆盖新版工具栏。
+     * 混淆类名随版本变化：1571 及以前是 `w2.p`（7 参构造），1788+ 是默认包的 `k84`
+     * （无参构造 + 5 参更新方法）。两套都按类名尝试、按构造/更新方法签名挂钩；
+     * 另由 [hookImeExtraWindows] 从 `WindowManager.addView` 兜底覆盖。
      */
     private fun hookKeyboardPopupWindow(cl: ClassLoader) {
+        val popup = CLS_COMPOSE_POPUPS.firstNotNullOfOrNull { name ->
+            runCatching { cl.loadClass(name) }
+                .getOrNull()
+                ?.takeIf { android.view.View::class.java.isAssignableFrom(it) }
+        }
+        if (popup == null) {
+            L.w("event=stylus_keyboard_popup_class_missing tried=${CLS_COMPOSE_POPUPS.contentToString()}")
+            return
+        }
         try {
-            val popup = cl.loadClass(CLS_COMPOSE_POPUP)
-            val ctor = popup.declaredConstructors.firstOrNull { it.parameterCount == 7 }
-                ?: run {
-                    L.w("event=stylus_keyboard_popup_ctor_missing class=$CLS_COMPOSE_POPUP")
-                    return
-                }
-            ctor.isAccessible = true
-            module.hook(ctor)
-                .setId("stylus_ime_keyboard_popup")
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val result = chain.proceed()
-                    (chain.thisObject as? android.view.View)?.let { toolbar.trackKeyboardPopupWindow(it) }
-                    result
-                }
+            var hooked = 0
+            // 1571 及以前：7 参构造，view 在构造时即可登记；1788+：无参构造 + 更新方法。
+            for (ctor in popup.declaredConstructors) {
+                if (ctor.parameterCount != 7 && ctor.parameterCount != 0) continue
+                ctor.isAccessible = true
+                module.hook(ctor)
+                    .setId("stylus_ime_keyboard_popup_${popup.simpleName}_ctor${ctor.parameterCount}")
+                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        (chain.thisObject as? android.view.View)?.let { toolbar.trackKeyboardPopupWindow(it) }
+                        result
+                    }
+                hooked++
+            }
 
-            // PopupLayout.j(...) 会在 Compose 重组时整包重写 WindowManager.LayoutParams.flags；
+            // 更新方法会在 Compose 重组时整包重写 WindowManager.LayoutParams.flags；
             // 随手写期间需在它之后重新补回 NOT_TOUCHABLE，否则透明弹窗又会抢走点击。
-            popup.declaredMethods.firstOrNull { it.name == "j" && it.parameterCount == 4 }
-                ?.also { it.isAccessible = true }
-                ?.let { update ->
-                    module.hook(update)
-                        .setId("stylus_ime_keyboard_popup_flags")
-                        .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                        .intercept { chain ->
-                            val result = chain.proceed()
-                            (chain.thisObject as? android.view.View)?.let { toolbar.trackKeyboardPopupWindow(it) }
-                            result
-                        }
-                }
-            L.i("event=stylus_keyboard_popup_hooked class=$CLS_COMPOSE_POPUP")
+            // 旧版是 j(Function0, ?, String, ?)，新版是 m(Function0, ?, String, ?, ?)。
+            val update = popup.declaredMethods.firstOrNull {
+                !Modifier.isStatic(it.modifiers) &&
+                    it.returnType == Void.TYPE &&
+                    it.parameterCount in 4..5 &&
+                    it.parameterTypes.any { p -> p.name == "kotlin.jvm.functions.Function0" } &&
+                    it.parameterTypes.any { p -> p == String::class.java }
+            }
+            if (update != null) {
+                update.isAccessible = true
+                module.hook(update)
+                    .setId("stylus_ime_keyboard_popup_${popup.simpleName}_update")
+                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        (chain.thisObject as? android.view.View)?.let { toolbar.trackKeyboardPopupWindow(it) }
+                        result
+                    }
+                hooked++
+            }
+            L.i("event=stylus_keyboard_popup_hooked class=${popup.name} hooks=$hooked")
         } catch (t: Throwable) {
             // 混淆名会随输入法版本变化；失配只降级为旧行为，不能影响手写主链路。
-            L.w("event=stylus_keyboard_popup_hook_failed class=$CLS_COMPOSE_POPUP msg=${t.message}")
+            L.w("event=stylus_keyboard_popup_hook_failed class=${popup.name} msg=${t.message}")
         }
     }
 
@@ -2615,7 +2634,7 @@ class StylusImeHooks(private val module: XposedModule) {
         /** 停笔后送识别的固定延迟（毫秒）：原默认值，与搜狗一致。 */
         const val STYLUS_RECOGNIZE_DELAY_MS = 500L
         /** Compose PopupLayout；0.2.1448 上悬浮键盘工具栏的独立窗口宿主。 */
-        const val CLS_COMPOSE_POPUP = "w2.p"
+        val CLS_COMPOSE_POPUPS = arrayOf("w2.p", "k84")
         const val EXTRA_HANDWRITING_SUPPORTED =
             "com.miui.inputmethod.EditorInfo.HANDWRITING_SUPPORTED"
 

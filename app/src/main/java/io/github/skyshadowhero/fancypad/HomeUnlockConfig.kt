@@ -16,9 +16,11 @@ import java.io.File
  * - `com.miui.home` 持有 `MANAGE_EXTERNAL_STORAGE`，直接 open 就能读；
  * - native 库（`libfancypad_home_native.so`）在桌面进程启动时读它，决定要不要打补丁。
  *
- * 内容固定为 `home_unlock`、`home_entry`、`home_optimize` 三个 0/1 开关：
- * `home_unlock` 控制滑出负一屏，`home_entry` 解锁桌面设置里的智能助理入口，
- * `home_optimize` 是智能助理小部件网格优化开关（桌面 native 只读取、不参与补丁）。
+ * 内容为若干 0/1 开关：`home_unlock` 控制滑出负一屏，`home_entry` 解锁桌面设置
+ * 里的智能助理入口，`home_optimize` 是负一屏小部件网格优化开关；
+ * `home_phone_widgets` 对应「解锁手机版小部件」，桌面 native 据此迁移手机版
+ * 小部件占格/布局（4x1→2x1、2x1→1x1）；`home_shortcut_widgets` 对应
+ * 「解锁快捷功能小组件」，桌面 native 据此缩放 1x1 快捷卡片图标并加圆角。
  */
 object HomeUnlockConfig {
 
@@ -42,30 +44,40 @@ object HomeUnlockConfig {
      * 界面上会提示「未写入」，方便用户判断要不要给桌面加存储权限。
      */
     fun write(context: Context, enabled: Boolean): Boolean =
-        write(context, enabled, false, false)
+        write(context, enabled, false, false, false, false)
 
-    /** 同时写入「解锁负一屏」「负一屏入口解锁」「平板端负一屏优化」三个开关。 */
+    /** 写入桌面进程读取的全部开关。 */
     fun write(
         context: Context,
         unlock: Boolean,
         optimize: Boolean,
         entry: Boolean,
+        phoneWidgets: Boolean,
+        shortcutWidgets: Boolean,
     ): Boolean = runCatching {
         val target = file(context)
         target.parentFile?.mkdirs()
         val unlockValue = if (unlock) 1 else 0
         val optimizeValue = if (optimize) 1 else 0
         val entryValue = if (entry) 1 else 0
+        val phoneWidgetsValue = if (phoneWidgets) 1 else 0
+        val shortcutWidgetsValue = if (shortcutWidgets) 1 else 0
         target.writeText(
             buildString {
                 append("home_unlock=").append(unlockValue).append('\n')
                 append("home_optimize=").append(optimizeValue).append('\n')
                 append("home_entry=").append(entryValue).append('\n')
-                append("# FancyPad: home_unlock=1 允许滑出负一屏；home_entry=1 解锁桌面里的负一屏入口；home_optimize=1 优化小部件网格。勿手改。\n")
+                append("home_phone_widgets=").append(phoneWidgetsValue).append('\n')
+                append("home_shortcut_widgets=").append(shortcutWidgetsValue).append('\n')
+                append("# FancyPad: home_unlock=1 允许滑出负一屏；home_entry=1 解锁桌面里的负一屏入口；")
+                append("home_optimize=1 优化负一屏小部件网格；home_phone_widgets=1 适配手机版小部件；")
+                append("home_shortcut_widgets=1 适配快捷功能小部件。勿手改。\n")
             },
         )
         L.i(
-            "event=home_unlock_flag_written unlock=$unlockValue optimize=$optimizeValue entry=$entryValue " +
+            "event=home_unlock_flag_written unlock=$unlockValue optimize=$optimizeValue " +
+                "entry=$entryValue phoneWidgets=$phoneWidgetsValue " +
+                "shortcutWidgets=$shortcutWidgetsValue " +
                 "path=${target.absolutePath}",
         )
         true
