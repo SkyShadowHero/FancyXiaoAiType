@@ -47,7 +47,7 @@ object HomeUnlockConfig {
      * 界面上会提示「未写入」，方便用户判断要不要给桌面加存储权限。
      */
     fun write(context: Context, enabled: Boolean): Boolean =
-        write(context, enabled, false, false, false, false, 3, false, false)
+        write(context, enabled, false, false, false, false, 3, false)
 
     /** 写入桌面进程读取的全部开关。 */
     fun write(
@@ -59,7 +59,6 @@ object HomeUnlockConfig {
         shortcutWidgets: Boolean,
         dockRecent: Int,
         dockRecentEnabled: Boolean,
-        dockWindowsStyle: Boolean,
     ): Boolean = runCatching {
         val target = file(context)
         target.parentFile?.mkdirs()
@@ -70,7 +69,6 @@ object HomeUnlockConfig {
         val shortcutWidgetsValue = if (shortcutWidgets) 1 else 0
         val dockRecentValue = dockRecent.coerceIn(0, 10)
         val dockRecentEnabledValue = if (dockRecentEnabled) 1 else 0
-        val dockWindowsStyleValue = if (dockWindowsStyle) 1 else 0
         target.writeText(
             buildString {
                 append("home_unlock=").append(unlockValue).append('\n')
@@ -80,13 +78,11 @@ object HomeUnlockConfig {
                 append("home_shortcut_widgets=").append(shortcutWidgetsValue).append('\n')
                 append("home_dock_recent=").append(dockRecentValue).append('\n')
                 append("home_dock_recent_enabled=").append(dockRecentEnabledValue).append('\n')
-                append("home_dock_windows_style=").append(dockWindowsStyleValue).append('\n')
                 append("# FancyPad: home_unlock=1 允许滑出负一屏；home_entry=1 解锁桌面里的负一屏入口；")
                 append("home_optimize=1 优化负一屏小部件网格；home_phone_widgets=1 适配手机版小部件；")
                 append("home_shortcut_widgets=1 适配快捷功能小部件。勿手改。\n")
                 append("# home_dock_recent=0..10 系统桌面 Dock 最近任务数量；")
                 append("home_dock_recent_enabled=1 启用 Dock 最近任务数量补丁。\n")
-                append("# home_dock_windows_style=1 仅工作台模式启用全宽直角并紧贴底部的 Windows 风格底栏。\n")
             },
         )
         L.i(
@@ -95,7 +91,6 @@ object HomeUnlockConfig {
                 "shortcutWidgets=$shortcutWidgetsValue " +
                 "dockRecent=$dockRecentValue " +
                 "dockRecentEnabled=$dockRecentEnabledValue " +
-                "dockWindowsStyle=$dockWindowsStyleValue " +
                 "path=${target.absolutePath}",
         )
         true

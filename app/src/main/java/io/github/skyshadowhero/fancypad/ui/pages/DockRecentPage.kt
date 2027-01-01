@@ -93,21 +93,5 @@ fun DockRecentPage(
                 }
             }
         }
-        item {
-            Card {
-                SwitchPreference(
-                    checked = uiState.homeDockWindowsStyleEnabled,
-                    onCheckedChange = { checked ->
-                        uiState.homeDockWindowsStyleEnabled = checked
-                        uiState.save { editor ->
-                            editor.putBoolean(PrefKeys.HOME_DOCK_WINDOWS_STYLE_ENABLED, checked)
-                        }
-                        writeHomeFlags(context, uiState)
-                    },
-                    title = "Windows 风格底栏",
-                    summary = "仅工作台模式：底栏全宽、直角并紧贴屏幕底部（重启桌面后生效）",
-                )
-            }
-        }
     }
 }

@@ -137,264 +137,6 @@
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
-// Windows 风格底栏（仅工作台模式生效）：
-// 1) _HotseatWidgetPadState._onItemBoundsChanged：把底栏背景 Rect 展开成全宽。
-// 2) _DockBackgroundViewState 读取圆角处：工作台模式下圆角置 0。
-// 3) 记录工作台模式下系统实际算出的底栏背景高度（itemBounds.height）。
-// 4) 底栏窗口高度（updateInsets 用到的 hotSeatsHeight / dockWindowHeight /
-//    _buildDockLayout）在工作台模式下改为该背景高度，去掉上下留白，使底栏
-//    贴紧屏幕底部；不随动画位置变化，避免切换模式时抖动/消失。
-extern "C" {
-__attribute__((used, visibility("hidden"))) uint64_t g_fancy_dock_bounds_resume = 0;
-__attribute__((used, visibility("hidden"))) uint64_t g_fancy_margin_resume = 0;
-__attribute__((used, visibility("hidden"))) uint64_t g_fancy_radius_resume = 0;
-__attribute__((used, visibility("hidden"))) uint64_t g_fancy_dock_height_resume = 0;
-__attribute__((used, visibility("hidden"))) uint64_t g_fancy_dock_layout_resume = 0;
-__attribute__((used, visibility("hidden"))) uint64_t g_fancy_dock_bgparams_resume = 0;
-__attribute__((used, visibility("hidden"))) uint64_t g_fancy_is_laptop_fn = 0;
-__attribute__((used, visibility("hidden"))) uint64_t g_fancy_dock_grid_cfg_fn = 0;
-__attribute__((used, visibility("hidden"))) double g_fancy_dock_target_height = 0.0;
-__attribute__((used, visibility("hidden"))) double g_fancy_six = 6.0;
-__attribute__((naked, used, noinline)) void fancy_dock_bounds_hook() {
-    __asm__ volatile(
-        "stp x29, x30, [x15, #-0x30]!\n"
-        "stp x1, x2, [x15, #0x10]\n"
-        "str x19, [x15, #0x20]\n"
-        "mov x19, x2\n"
-        "adrp x16, g_fancy_is_laptop_fn\n"
-        "ldr x16, [x16, #:lo12:g_fancy_is_laptop_fn]\n"
-        "blr x16\n"
-        "tbnz w0, #4, 1f\n"
-        "ldur d0, [x19, #0xf]\n"
-        "ldur d1, [x19, #0x1f]\n"
-        "fsub d2, d1, d0\n"
-        "adrp x16, g_fancy_dock_target_height\n"
-        "add x16, x16, #:lo12:g_fancy_dock_target_height\n"
-        "str d2, [x16]\n"
-        "ldur d0, [x19, #0x7]\n"
-        "ldur d1, [x19, #0x17]\n"
-        "fadd d2, d0, d1\n"
-        "stur xzr, [x19, #0x7]\n"
-        "stur d2, [x19, #0x17]\n"
-        "1:\n"
-        "ldp x1, x2, [x15, #0x10]\n"
-        "ldr x19, [x15, #0x20]\n"
-        "ldp x29, x30, [x15], #0x30\n"
-        "stp x29, x30, [x15, #-0x10]!\n"
-        "mov x29, x15\n"
-        "mov x16, x2\n"
-        "mov x2, x1\n"
-        "mov x1, x16\n"
-        "adrp x16, g_fancy_dock_bounds_resume\n"
-        "ldr x16, [x16, #:lo12:g_fancy_dock_bounds_resume]\n"
-        "br x16\n");
-}
-__attribute__((naked, used, noinline)) void fancy_margin_hook() {
-    __asm__ volatile(
-        "stp x29, x30, [x15, #-0x20]!\n"
-        "str x1, [x15, #0x10]\n"
-        "adrp x16, g_fancy_is_laptop_fn\n"
-        "ldr x16, [x16, #:lo12:g_fancy_is_laptop_fn]\n"
-        "blr x16\n"
-        "tbnz w0, #4, 1f\n"
-        "ldp x29, x30, [x15], #0x20\n"
-        "fmov d0, xzr\n"
-        "ret\n"
-        "1:\n"
-        "ldp x29, x30, [x15], #0x20\n"
-        "ldr x1, [x15, #-0x10]\n"
-        "stp x29, x30, [x15, #-0x10]!\n"
-        "mov x29, x15\n"
-        "sub x15, x15, #0x30\n"
-        "stur x1, [x29, #-0x8]\n"
-        "ldr x0, [x26, #0x78]\n"
-        "adrp x16, g_fancy_margin_resume\n"
-        "ldr x16, [x16, #:lo12:g_fancy_margin_resume]\n"
-        "br x16\n");
-}
-__attribute__((naked, used, noinline)) void fancy_radius_hook() {
-    __asm__ volatile(
-        "stp x29, x30, [x15, #-0xa0]!\n"
-        "stp x0, x1, [x15, #0x10]\n"
-        "stp x2, x3, [x15, #0x20]\n"
-        "stp x4, x5, [x15, #0x30]\n"
-        "stp x6, x7, [x15, #0x40]\n"
-        "stp x8, x9, [x15, #0x50]\n"
-        "stp x10, x11, [x15, #0x60]\n"
-        "stp x12, x13, [x15, #0x70]\n"
-        "str x14, [x15, #0x80]\n"
-        "adrp x16, g_fancy_is_laptop_fn\n"
-        "ldr x16, [x16, #:lo12:g_fancy_is_laptop_fn]\n"
-        "blr x16\n"
-        "str w0, [x15, #0x88]\n"
-        "ldp x0, x1, [x15, #0x10]\n"
-        "ldp x2, x3, [x15, #0x20]\n"
-        "ldp x4, x5, [x15, #0x30]\n"
-        "ldp x6, x7, [x15, #0x40]\n"
-        "ldp x8, x9, [x15, #0x50]\n"
-        "ldp x10, x11, [x15, #0x60]\n"
-        "ldp x12, x13, [x15, #0x70]\n"
-        "ldr x14, [x15, #0x80]\n"
-        "ldr w0, [x15, #0x88]\n"
-        "ldp x29, x30, [x15], #0xa0\n"
-        "tbnz w0, #4, 1f\n"
-        "fmov d0, xzr\n"
-        "b 2f\n"
-        "1:\n"
-        "ldur d0, [x1, #0x13]\n"
-        "2:\n"
-        "stur d0, [x29, #-0x38]\n"
-        "ldp x0, x3, [x26, #0x60]\n"
-        "add x0, x0, #0x10\n"
-        "cmp x3, x0\n"
-        "adrp x16, g_fancy_radius_resume\n"
-        "ldr x16, [x16, #:lo12:g_fancy_radius_resume]\n"
-        "br x16\n");
-}
-// HotSeatsConstants2.hotSeatsHeight（只给 updateInsets 计算窗口高度用）。
-// 工作台模式返回 targetHeight - 6，让 updateInsets 得到 targetHeight。
-__attribute__((naked, used, noinline)) void fancy_hotseats_height_hook() {
-    __asm__ volatile(
-        "stp x29, x30, [x15, #-0x10]!\n"
-        "adrp x16, g_fancy_is_laptop_fn\n"
-        "ldr x16, [x16, #:lo12:g_fancy_is_laptop_fn]\n"
-        "blr x16\n"
-        "tbnz w0, #4, 1f\n"
-        "adrp x16, g_fancy_dock_target_height\n"
-        "add x16, x16, #:lo12:g_fancy_dock_target_height\n"
-        "ldr d0, [x16]\n"
-        "fmov d1, xzr\n"
-        "fcmp d0, d1\n"
-        "b.le 1f\n"
-        "b.vs 1f\n"
-        "adrp x16, g_fancy_six\n"
-        "add x16, x16, #:lo12:g_fancy_six\n"
-        "ldr d1, [x16]\n"
-        "fsub d0, d0, d1\n"
-        "ldp x29, x30, [x15], #0x10\n"
-        "ret\n"
-        "1:\n"
-        "adrp x16, g_fancy_dock_grid_cfg_fn\n"
-        "ldr x16, [x16, #:lo12:g_fancy_dock_grid_cfg_fn]\n"
-        "blr x16\n"
-        "ldur d0, [x0, #0x4b]\n"
-        "ldp x29, x30, [x15], #0x10\n"
-        "ret\n");
-}
-// GlobalHotseatWindowManager.dockWindowHeight（返回整数 dp）。
-__attribute__((naked, used, noinline)) void fancy_dock_height_hook() {
-    __asm__ volatile(
-        "stp x29, x30, [x15, #-0x20]!\n"
-        "str x19, [x15, #0x10]\n"
-        "str x20, [x15, #0x18]\n"
-        "adrp x16, g_fancy_is_laptop_fn\n"
-        "ldr x16, [x16, #:lo12:g_fancy_is_laptop_fn]\n"
-        "blr x16\n"
-        "tbnz w0, #4, 1f\n"
-        "adrp x16, g_fancy_dock_target_height\n"
-        "add x16, x16, #:lo12:g_fancy_dock_target_height\n"
-        "ldr d0, [x16]\n"
-        "fmov d1, xzr\n"
-        "fcmp d0, d1\n"
-        "b.le 1f\n"
-        "b.vs 1f\n"
-        "fcvtzs x0, d0\n"
-        "cmp x0, #0\n"
-        "b.le 1f\n"
-        "ldr x19, [x15, #0x10]\n"
-        "ldr x20, [x15, #0x18]\n"
-        "ldp x29, x30, [x15], #0x20\n"
-        "ret\n"
-        "1:\n"
-        "ldr x19, [x15, #0x10]\n"
-        "ldr x20, [x15, #0x18]\n"
-        "ldp x29, x30, [x15], #0x20\n"
-        "stp x29, x30, [x15, #-0x10]!\n"
-        "mov x29, x15\n"
-        "sub x15, x15, #0x8\n"
-        "adrp x16, g_fancy_dock_grid_cfg_fn\n"
-        "ldr x16, [x16, #:lo12:g_fancy_dock_grid_cfg_fn]\n"
-        "blr x16\n"
-        "ldur d0, [x0, #0x4b]\n"
-        "adrp x16, g_fancy_dock_height_resume\n"
-        "ldr x16, [x16, #:lo12:g_fancy_dock_height_resume]\n"
-        "br x16\n");
-}
-// GlobalHotseatWindowManager._buildDockLayout：d1 为窗口高度，按实际背景底边覆盖。
-__attribute__((naked, used, noinline)) void fancy_dock_layout_hook() {
-    __asm__ volatile(
-        "stp x29, x30, [x15, #-0x90]!\n"
-        "stp x0, x1, [x15, #0x10]\n"
-        "stp x2, x3, [x15, #0x20]\n"
-        "stp x4, x5, [x15, #0x30]\n"
-        "stp x6, x7, [x15, #0x40]\n"
-        "str x8, [x15, #0x50]\n"
-        "str w0, [x15, #0x58]\n"
-        "stp d0, d1, [x15, #0x60]\n"
-        "stp d2, d3, [x15, #0x70]\n"
-        "stp d4, d5, [x15, #0x80]\n"
-        "adrp x16, g_fancy_is_laptop_fn\n"
-        "ldr x16, [x16, #:lo12:g_fancy_is_laptop_fn]\n"
-        "blr x16\n"
-        "str w0, [x15, #0x58]\n"
-        "ldp d0, d1, [x15, #0x60]\n"
-        "ldp d2, d3, [x15, #0x70]\n"
-        "ldp d4, d5, [x15, #0x80]\n"
-        "ldr w0, [x15, #0x58]\n"
-        "tbnz w0, #4, 1f\n"
-        "adrp x16, g_fancy_dock_target_height\n"
-        "add x16, x16, #:lo12:g_fancy_dock_target_height\n"
-        "ldr d2, [x16]\n"
-        "fmov d3, xzr\n"
-        "fcmp d2, d3\n"
-        "b.le 1f\n"
-        "b.vs 1f\n"
-        "fcvtzs x16, d2\n"
-        "scvtf d1, x16\n"
-        "1:\n"
-        "ldr x8, [x15, #0x50]\n"
-        "ldp x0, x1, [x15, #0x10]\n"
-        "ldp x2, x3, [x15, #0x20]\n"
-        "ldp x4, x5, [x15, #0x30]\n"
-        "ldp x6, x7, [x15, #0x40]\n"
-        "ldp x29, x30, [x15], #0x90\n"
-        "stp x29, x30, [x15, #-0x10]!\n"
-        "mov x29, x15\n"
-        "sub x15, x15, #0x30\n"
-        "stur d0, [x29, #-0x28]\n"
-        "stur d1, [x29, #-0x30]\n"
-        "adrp x16, g_fancy_dock_layout_resume\n"
-        "ldr x16, [x16, #:lo12:g_fancy_dock_layout_resume]\n"
-        "br x16\n");
-}
-// _HotseatWidgetPadState._recomputeDockBgParams 写入 DockBackgroundLayoutParams
-// 的 animateOnChange 标志处：工作台模式下强制 false，让背景宽高变更立即生效，
-// 避免从应用返回桌面时底栏宽度从原始宽度重新动画到全宽。
-__attribute__((naked, used, noinline)) void fancy_dock_bgparams_hook() {
-    __asm__ volatile(
-        "stp x29, x30, [x15, #-0x20]!\n"
-        "str x2, [x15, #0x10]\n"
-        "adrp x16, g_fancy_is_laptop_fn\n"
-        "ldr x16, [x16, #:lo12:g_fancy_is_laptop_fn]\n"
-        "blr x16\n"
-        "tbnz w0, #4, 1f\n"
-        "add x3, x22, #0x30\n"
-        "b 2f\n"
-        "1:\n"
-        "ldur x3, [x29, #-0x28]\n"
-        "2:\n"
-        "ldr x2, [x15, #0x10]\n"
-        "ldp x29, x30, [x15], #0x20\n"
-        "ldur d0, [x29, #-0x68]\n"
-        "stur d0, [x2, #0xb]\n"
-        "ldur d1, [x29, #-0x60]\n"
-        "stur d1, [x2, #0x13]\n"
-        "adrp x16, g_fancy_dock_bgparams_resume\n"
-        "ldr x16, [x16, #:lo12:g_fancy_dock_bgparams_resume]\n"
-        "br x16\n");
-}
-}
-
 namespace {
 
 // 模块 App 侧 HomeUnlockConfig 写入的文件。多给几个等价路径，
@@ -414,7 +156,6 @@ struct Flags {
     bool shortcutWidgets; // 解锁快捷功能小组件：1x1 快捷卡片图标缩放/圆角
     int dockRecent;       // Dock 最近任务数量 0..10（默认 3）
     bool dockRecentEnabled; // Dock 最近任务数量补丁开关
-    bool dockWindowsStyle;  // Windows 风格底栏：全宽 + 底部间距 0
 };
 
 struct PatternWord {
@@ -557,110 +298,6 @@ constexpr SiteSpec kDockRecentMaxSite = {
     "dock_recent_max",
 };
 
-// Windows 风格底栏用的三处指令特征（当前桌面 8.01.03.1675，唯一匹配）。
-// _HotseatWidgetPadState._onItemBoundsChanged 入口（前 5 条会被绝对跳转覆盖）。
-constexpr PatternWord kDockBoundsChangedWords[] = {
-    {0xa9bf79fdu, kExact},
-    {0xaa0f03fdu, kExact},
-    {0xaa0203f0u, kExact},
-    {0xaa0103e2u, kExact},
-    {0xaa1003e1u, kExact},
-    {0xb840f040u, kExact},
-    {0x8b1c8000u, kExact},
-    {0x6b16001fu, kExact},
-};
-constexpr SiteSpec kDockBoundsChangedSite = {
-    kDockBoundsChangedWords,
-    static_cast<int>(sizeof(kDockBoundsChangedWords) / sizeof(kDockBoundsChangedWords[0])),
-    0,
-    "dock_win_bounds_changed",
-};
-// HotseatLayerGetxController._getTotalHotSeatsMarginBottom 入口。
-constexpr PatternWord kDockTotalMarginWords[] = {
-    {0xa9bf79fdu, kExact},
-    {0xaa0f03fdu, kExact},
-    {0xd100c1efu, kExact},
-    {0xf81f83a1u, kExact},
-    {0xf9403f40u, kExact},
-    {0xf9580c00u, kExact},
-    {0x6b16001fu, kExact},
-    {0x540001a1u, kExact},
-};
-constexpr SiteSpec kDockTotalMarginSite = {
-    kDockTotalMarginWords,
-    static_cast<int>(sizeof(kDockTotalMarginWords) / sizeof(kDockTotalMarginWords[0])),
-    0,
-    "dock_win_total_margin",
-};
-// Dock 背景圆角（_DockBackgroundViewState 读取背景半径并交给 _buildStrategy）。
-constexpr PatternWord kDockRadiusWords[] = {
-    {0xfc413020u, kExact},
-    {0xfc1c83a0u, kExact},
-    {0xa9460f40u, kExact},
-    {0x91004000u, kExact},
-    {0xeb00007fu, kExact},
-};
-constexpr SiteSpec kDockRadiusSite = {
-    kDockRadiusWords,
-    static_cast<int>(sizeof(kDockRadiusWords) / sizeof(kDockRadiusWords[0])),
-    0,
-    "dock_win_radius",
-};
-// 工作台模式 Dock 额外高度：三处只在 isLaptopMode 分支里读取的常量，
-// 改成 fmov xzr 后工作台窗口/背景不再预留底部间距；普通模式仍走 30.0 分支。
-constexpr PatternWord kDockExtraHeightWords[] = {
-    {0xa9bf79fdu, kExact},
-    {0xaa0f03fdu, kExact},
-    {0x94000000u, 0xfc000000u},
-    {0x372000c0u, kExact},
-    {0x9141b771u, kExact},
-    {0xfd46fa20u, kExact},
-    {0xaa1d03efu, kExact},
-    {0xa8c179fdu, kExact},
-};
-constexpr SiteSpec kDockExtraHeightSite = {
-    kDockExtraHeightWords,
-    static_cast<int>(sizeof(kDockExtraHeightWords) / sizeof(kDockExtraHeightWords[0])),
-    5,
-    "dock_win_extra_height",
-};
-constexpr PatternWord kDockDockWindowHeightWords[] = {
-    {0x1e602841u, kExact},
-    {0xfc1f83a1u, kExact},
-    {0x94000000u, 0xfc000000u},
-    {0x37200080u, kExact},
-    {0x9141b771u, kExact},
-    {0xfd46fa21u, kExact},
-    {0x14000002u, kExact},
-    {0x1e67d001u, kExact},
-    {0xfc5f83a0u, kExact},
-    {0x1e612802u, kExact},
-};
-constexpr SiteSpec kDockDockWindowHeightSite = {
-    kDockDockWindowHeightWords,
-    static_cast<int>(sizeof(kDockDockWindowHeightWords) / sizeof(kDockDockWindowHeightWords[0])),
-    5,
-    "dock_win_dock_window_height",
-};
-constexpr PatternWord kDockRelayoutWords[] = {
-    {0x1e612860u, kExact},
-    {0xfc1c03a0u, kExact},
-    {0x94000000u, 0xfc000000u},
-    {0x37200080u, kExact},
-    {0x9141b771u, kExact},
-    {0xfd46fa21u, kExact},
-    {0x14000002u, kExact},
-    {0x1e67d001u, kExact},
-    {0xf85c83a0u, kExact},
-    {0xfc5c03a0u, kExact},
-};
-constexpr SiteSpec kDockRelayoutSite = {
-    kDockRelayoutWords,
-    static_cast<int>(sizeof(kDockRelayoutWords) / sizeof(kDockRelayoutWords[0])),
-    5,
-    "dock_win_relayout",
-};
-
 struct ElfImage {
     uintptr_t base;        // 加载偏置（vaddr 0 对应的运行时地址）
     const ElfW(Phdr)* ph;  // 内存里的程序头表
@@ -679,17 +316,17 @@ struct ActiveSite {
 // fopen / malloc 等可能触发分配器锁的函数，所以绝不能在持有它时再进 madvise
 // hook 去等它（jemalloc 线程持锁调用 madvise → 死锁）。
 // g_state_mutex 只保护下面那几个小数组的内存拷贝，绝不跨系统调用/分配器。
-Flags g_flags = {false, false, 0, false, false, false, 3, false, false};
+Flags g_flags = {false, false, 0, false, false, false, 3, false};
 bool g_active = false;
 pthread_mutex_t g_patch_mutex = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t g_state_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 uintptr_t g_libapp_base = 0;
-ActiveSite g_active_sites[32];
+ActiveSite g_active_sites[8];
 int g_active_count = 0;
 
 // 给 hook 快速路径看的已发布快照（只在 g_state_mutex 下读写）
-ActiveSite g_pub_sites[32];
+ActiveSite g_pub_sites[8];
 int g_pub_count = 0;
 int g_patched = 0;  // atomic：是否已经完成过一次 libapp 定位/打补丁
 
@@ -741,9 +378,6 @@ int read_flag_file(Flags* out) {
                 found = true;
             } else if (strncmp(line, "home_dock_recent_enabled=", 25) == 0) {
                 out->dockRecentEnabled = atoi(line + 25) != 0;
-                found = true;
-            } else if (strncmp(line, "home_dock_windows_style=", 24) == 0) {
-                out->dockWindowsStyle = atoi(line + 24) != 0;
                 found = true;
             }
         }
@@ -1980,7 +1614,6 @@ bool candidate_has_required_pattern(uintptr_t base, const ElfImage& elf) {
     if (g_flags.unlock && find_site(base, elf, kCanInterceptSite, &site)) return true;
     if (g_flags.optimize && find_site(base, elf, kSupportPASite, &site)) return true;
     if (g_flags.dockRecentEnabled && find_site(base, elf, kDockRecentMaxSite, &site)) return true;
-    if (g_flags.dockWindowsStyle && find_site(base, elf, kDockBoundsChangedSite, &site)) return true;
     return false;
 }
 
@@ -2150,26 +1783,6 @@ bool apply_value_patch(uintptr_t site, uint32_t value, const char* name, ActiveS
     return true;
 }
 
-// 用 movz/movk x16 + br x16 覆盖目标函数前 5 条指令，跳到本库里的裸函数 stub。
-bool apply_abs_jump(uintptr_t site, const void* fn, const char* name, ActiveSite* records, int* count) {
-    const uintptr_t addr = reinterpret_cast<uintptr_t>(fn);
-    const uint32_t words[5] = {
-        0xd2800010u | (static_cast<uint32_t>(addr & 0xffffu) << 5),
-        0xf2a00010u | (static_cast<uint32_t>((addr >> 16) & 0xffffu) << 5),
-        0xf2c00010u | (static_cast<uint32_t>((addr >> 32) & 0xffffu) << 5),
-        0xf2e00010u | (static_cast<uint32_t>((addr >> 48) & 0xffffu) << 5),
-        0xd61f0200u,
-    };
-    for (int i = 0; i < 5; ++i) {
-        if (!apply_value_patch(site + static_cast<uintptr_t>(i) * 4u, words[i], name,
-                               &records[*count])) {
-            return false;
-        }
-        ++*count;
-    }
-    return true;
-}
-
 bool ensure_site_patched(const ActiveSite& s) {
     uint32_t current = 0;
     memcpy(&current, reinterpret_cast<const void*>(s.site), sizeof(current));
@@ -2266,83 +1879,6 @@ bool ensure_patched_locked() {
                 ++ok_count;
             }
             LOGI("dock recent done: count=%d ok=%d/2", g_flags.dockRecent, ok_count);
-        }
-    }
-    if (g_flags.dockWindowsStyle) {
-        uintptr_t bounds_site = 0;
-        uintptr_t radius_site = 0;
-        uintptr_t margin_site = 0;
-        if (!find_site(base, elf, kDockBoundsChangedSite, &bounds_site) ||
-            !find_site(base, elf, kDockRadiusSite, &radius_site) ||
-            !find_site(base, elf, kDockTotalMarginSite, &margin_site)) {
-            LOGW("dock win style: unsupported launcher layout, skipped");
-        } else if (bounds_site + 0x591724u != base + 0x19d1458u) {
-            LOGW("dock win style: unexpected launcher build, skipped");
-        } else {
-            g_fancy_is_laptop_fn = base + 0x19d1458u;
-            g_fancy_dock_grid_cfg_fn = base + 0x81f3dcu;
-            uint32_t lp0 = 0, lp1 = 0;
-            memcpy(&lp0, reinterpret_cast<const void*>(g_fancy_is_laptop_fn), 4);
-            memcpy(&lp1, reinterpret_cast<const void*>(g_fancy_is_laptop_fn + 4), 4);
-            // 校验本功能依赖的固定函数入口（1675 版），避免在其他版本上写坏代码。
-            const uintptr_t fixed_sites[] = {
-                base + 0x117d4b0u,  // HotSeatsConstants2.hotSeatsHeight
-                base + 0x10396b4u,  // GlobalHotseatWindowManager.dockWindowHeight
-                base + 0x117d23cu,  // GlobalHotseatWindowManager._buildDockLayout
-            };
-            bool fixed_ok = true;
-            for (uintptr_t site : fixed_sites) {
-                uint32_t w0 = 0;
-                memcpy(&w0, reinterpret_cast<const void*>(site), 4);
-                if (w0 != 0xa9bf79fdu) {
-                    fixed_ok = false;
-                    break;
-                }
-            }
-            uint32_t bgp_w0 = 0;
-            memcpy(&bgp_w0, reinterpret_cast<const void*>(base + 0x143eedcu), 4);
-            if (bgp_w0 != 0xfc5983a0u) fixed_ok = false;
-            if (lp0 != 0xa9bf79fdu || lp1 != 0xaa0f03fdu || !fixed_ok) {
-                LOGW("dock win style: isLaptopMode check failed, skipped");
-            } else {
-                g_fancy_dock_target_height = 0.0;
-                g_fancy_dock_bounds_resume = bounds_site + 0x14;
-                g_fancy_margin_resume = margin_site + 0x14;
-                g_fancy_radius_resume = radius_site + 0x14;
-                bool ok = apply_abs_jump(bounds_site, reinterpret_cast<const void*>(&fancy_dock_bounds_hook), "dock_win/bounds", g_active_sites, &count);
-                ok = apply_abs_jump(margin_site, reinterpret_cast<const void*>(&fancy_margin_hook), "dock_win/margin", g_active_sites, &count) && ok;
-                ok = apply_abs_jump(radius_site, reinterpret_cast<const void*>(&fancy_radius_hook), "dock_win/radius", g_active_sites, &count) && ok;
-                ok = apply_abs_jump(base + 0x117d4b0u, reinterpret_cast<const void*>(&fancy_hotseats_height_hook), "dock_win/hotseats_height", g_active_sites, &count) && ok;
-                g_fancy_dock_height_resume = base + 0x10396c8u;
-                ok = apply_abs_jump(base + 0x10396b4u, reinterpret_cast<const void*>(&fancy_dock_height_hook), "dock_win/height", g_active_sites, &count) && ok;
-                g_fancy_dock_layout_resume = base + 0x117d250u;
-                ok = apply_abs_jump(base + 0x117d23cu, reinterpret_cast<const void*>(&fancy_dock_layout_hook), "dock_win/layout", g_active_sites, &count) && ok;
-                g_fancy_dock_bgparams_resume = base + 0x143eef0u;
-                ok = apply_abs_jump(base + 0x143eedcu, reinterpret_cast<const void*>(&fancy_dock_bgparams_hook), "dock_win/bgparams", g_active_sites, &count) && ok;
-                // 工作台模式额外高度 3 处归零（只改 isLaptopMode 分支里的常量 load）。
-                const SiteSpec* extra_specs[] = {
-                    &kDockExtraHeightSite,
-                    &kDockDockWindowHeightSite,
-                    &kDockRelayoutSite,
-                };
-                for (const SiteSpec* spec : extra_specs) {
-                    uintptr_t site = 0;
-                    if (!find_site(base, elf, *spec, &site)) {
-                        LOGW("%s: pattern not found", spec->name);
-                        ok = false;
-                        continue;
-                    }
-                    const uint32_t zero = (site == 0) ? 0 : 0x9e6703e0u;
-                    // kDockExtraHeightSite 是 d0（fmov d0,xzr），另外两处是 d1（fmov d1,xzr）
-                    const uint32_t word = spec == &kDockExtraHeightSite ? zero : 0x9e6703e1u;
-                    if (apply_value_patch(site, word, "dock_win/extra0", &g_active_sites[count])) {
-                        ++count;
-                    } else {
-                        ok = false;
-                    }
-                }
-                LOGI("dock win style done: ok=%d", ok ? 1 : 0);
-            }
         }
     }
 
@@ -2609,8 +2145,8 @@ int hook_madvise(void* addr, size_t len, int advice) {
         const uintptr_t start = reinterpret_cast<uintptr_t>(addr);
         const long ps = page_size();
         if ((start & static_cast<uintptr_t>(ps - 1)) == 0) {
-            uintptr_t pages[32];
-            const int n = snapshot_patch_pages(pages, 32);
+            uintptr_t pages[8];
+            const int n = snapshot_patch_pages(pages, 8);
             if (n > 0) {
                 const uintptr_t end = start + len;
                 bool overlap = false;
@@ -2646,8 +2182,8 @@ int hook_munmap(void* addr, size_t len) {
         const uintptr_t start = reinterpret_cast<uintptr_t>(addr);
         const long ps = page_size();
         if ((start & static_cast<uintptr_t>(ps - 1)) == 0) {
-            uintptr_t pages[32];
-            const int n = snapshot_patch_pages(pages, 32);
+            uintptr_t pages[8];
+            const int n = snapshot_patch_pages(pages, 8);
             if (n > 0) {
                 const uintptr_t end = start + len;
                 bool overlap = false;
@@ -2752,7 +2288,7 @@ int ensure_flags_loaded() {
     int result = __atomic_load_n(&g_active, __ATOMIC_ACQUIRE) ? kFlagsActive
                                                              : kFlagsUnavailable;
     if (result != kFlagsActive) {
-        Flags flags = {false, false, 0, false, false, false, 3, false, false};
+        Flags flags = {false, false, 0, false, false, false, 3, false};
         const int found = read_flag_file(&flags);
         if (found && (flags.unlock || flags.optimize)) {
             g_flags = flags;

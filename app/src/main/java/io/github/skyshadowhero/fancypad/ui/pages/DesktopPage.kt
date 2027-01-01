@@ -317,6 +317,5 @@ internal fun writeHomeFlags(context: android.content.Context, uiState: AppUiStat
         uiState.homeShortcutEntryEnabled,
         uiState.homeDockRecentCount,
         uiState.homeDockRecentEnabled,
-        uiState.homeDockWindowsStyleEnabled,
     )
 }
