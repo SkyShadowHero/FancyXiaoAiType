@@ -852,6 +852,10 @@ object PrefKeys {
     const val HOME_DOCK_RECENT_ENABLED = "home_dock_recent_enabled"
     const val HOME_DOCK_RECENT_ENABLED_DEFAULT = false
 
+    /** 「Windows 风格底栏」：仅工作台模式底栏全宽、直角并紧贴屏幕底部（默认关）。 */
+    const val HOME_DOCK_WINDOWS_STYLE_ENABLED = "home_dock_windows_style_enabled"
+    const val HOME_DOCK_WINDOWS_STYLE_ENABLED_DEFAULT = false
+
     // ==================================================================
     // 带壳截图（作用域 com.miui.screenshot）
     //

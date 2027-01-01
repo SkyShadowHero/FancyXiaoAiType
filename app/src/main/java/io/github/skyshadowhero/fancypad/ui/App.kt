@@ -179,6 +179,7 @@ class AppUiState {
     // 系统桌面 Dock 右侧最近任务数量（0..10）
     var homeDockRecentCount by mutableIntStateOf(PrefKeys.HOME_DOCK_RECENT_DEFAULT)
     var homeDockRecentEnabled by mutableStateOf(PrefKeys.HOME_DOCK_RECENT_ENABLED_DEFAULT)
+    var homeDockWindowsStyleEnabled by mutableStateOf(PrefKeys.HOME_DOCK_WINDOWS_STYLE_ENABLED_DEFAULT)
 
     // ---- 文件管理器键鼠（作用域 com.android.fileexplorer，全部默认关闭）----
     var fileMgrEnabled by mutableStateOf(PrefKeys.FILEMGR_ENABLED_DEFAULT)
@@ -655,6 +656,12 @@ private fun loadConfigInto(uiState: AppUiState) {
             PrefKeys.HOME_DOCK_RECENT_ENABLED_DEFAULT,
         )
     }.getOrDefault(PrefKeys.HOME_DOCK_RECENT_ENABLED_DEFAULT)
+    uiState.homeDockWindowsStyleEnabled = p.runCatching {
+        getBoolean(
+            PrefKeys.HOME_DOCK_WINDOWS_STYLE_ENABLED,
+            PrefKeys.HOME_DOCK_WINDOWS_STYLE_ENABLED_DEFAULT,
+        )
+    }.getOrDefault(PrefKeys.HOME_DOCK_WINDOWS_STYLE_ENABLED_DEFAULT)
     uiState.widgetZoomPercent = p.runCatching {
         getFloat(PrefKeys.HOME_WIDGET_ZOOM_PERCENT, PrefKeys.HOME_WIDGET_ZOOM_DEFAULT)
     }.getOrDefault(PrefKeys.HOME_WIDGET_ZOOM_DEFAULT)

@@ -200,5 +200,6 @@ class PrefKeysContractTest {
         assertTrue(PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT)
         assertEquals(3, PrefKeys.HOME_DOCK_RECENT_DEFAULT)
         assertTrue(PrefKeys.HOME_DOCK_RECENT_DEFAULT in PrefKeys.HOME_DOCK_RECENT_MIN..PrefKeys.HOME_DOCK_RECENT_MAX)
+        assertFalse(PrefKeys.HOME_DOCK_WINDOWS_STYLE_ENABLED_DEFAULT)
     }
 }
